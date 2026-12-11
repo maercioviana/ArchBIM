@@ -94,3 +94,36 @@ def test_cada_ambiente_lembra_a_sua_arrumacao(app):
     assert w.dockWidgetArea(_dock(w, "ab_navegador")) == Qt.LeftDockWidgetArea
     c.aplicar_ambiente("Padrão")
     _fechar(w)
+
+
+def test_planta_de_forro_pelo_navegador(app):
+    import math
+    from archbim import elementos as E
+    w, c = _janela()
+    s, h = c.cena, c.historia
+    E.novo_pavimento(s, h, "Superior", 3.0, 3.0)
+    E.ativar_pavimento(s, h, 1)
+    E.criar(s, h, "laje", pontos=[[0, 0], [4, 0], [4, 4], [0, 4]])
+    E.ativar_pavimento(s, h, 0)
+    E.criar(s, h, "parede", pontos=[[0, 0], [4, 0], [4, 4]])
+    c._visto = None
+    c.atualizar()
+    ramo = next(c.navegador.topLevelItem(i) for i in range(c.navegador.topLevelItemCount())
+                if c.navegador.topLevelItem(i).text(0) == "Plantas de forro")
+    assert [ramo.child(i).text(0) for i in range(ramo.childCount())] == ["Superior", "Térreo"]
+    c._navegar(ramo.child(1))
+    QApplication.processEvents()
+    ativo = s.active_section()
+    assert ativo.name == "Forro ArchBIM" and ativo.normal.z() < 0
+    assert ativo.point.z() == pytest.approx(3.0 - 0.12 - 0.02)
+    cam = w.viewport.camera
+    assert cam.pitch == pytest.approx(-math.pi / 2) and not cam.perspective
+    assert c.barra_vistas.tabText(c.barra_vistas.currentIndex()) == "Forro · Térreo"
+    c._visto = None
+    c.atualizar()
+    cortes_ = next(c.navegador.topLevelItem(i) for i in range(c.navegador.topLevelItemCount())
+                   if c.navegador.topLevelItem(i).text(0) == "Cortes")
+    assert cortes_.childCount() == 0                              # o plano do forro não é um corte
+    c.tres_d()
+    assert s.active_section() is None or s.active_section().name != "Forro ArchBIM"
+    _fechar(w)

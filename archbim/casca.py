@@ -57,6 +57,7 @@ from .mapas import Mapas
 from .materiais import DialogoMateriais
 
 CORTE_PLANTA = "Planta ArchBIM"
+CORTE_FORRO = "Forro ArchBIM"
 #: quantos parâmetros cabem na caixa do topo; o resto fica em «Todos os parâmetros»
 NA_CAIXA = 4
 NA_CAIXA_DE = {"telhado": 7, "moldura": 5, "escada": 10, "guarda": 5, "cortina": 5, "janela_canto": 6,
@@ -2242,13 +2243,15 @@ class Casca:
 
         ramo("Pavimentos", [(p["nome"], ("pavimento", i), "planta") for i, p in
                             reversed(list(enumerate(pavs["pavimentos"])))])
+        ramo("Plantas de forro", [(p["nome"], ("forro", i), "planta") for i, p in
+                                  reversed(list(enumerate(pavs["pavimentos"])))])
         ramo("Vistas 3D", [("Perspectiva", ("3d", None), "tres_d")] +
              [(n, ("camera", n), "tres_d") for n in ("Frontal", "Posterior", "Esquerda", "Direita")])
         ramo("Elevações", [(e["nome"], ("elevacao", e["id"]), "corte") for e in elevacoes.listar(self.cena)])
         ramo("Cortes", [(f"{s.name or f'Corte {i + 1}'}  ({cortes.angulo(s):.0f}°)" if cortes.vertical(s)
                          else s.name or f"Corte {i + 1}", ("corte", s.uid), "corte")
                         for i, s in enumerate(p for p in self.cena.section_planes
-                                              if p.name not in (CORTE_PLANTA, elevacoes.CORTE_ELEVACAO))])
+                                              if p.name not in (CORTE_PLANTA, CORTE_FORRO, elevacoes.CORTE_ELEVACAO))])
         ramo("Documentos", [("Compositor de pranchas", ("pranchas", None), "pranchas")])
 
     # ---- abas ----------------------------------------------------------------
@@ -2306,6 +2309,11 @@ class Casca:
                 return False
             self._ativar(qual)
             self.planta()
+        elif que == "forro":
+            if qual >= len(E.projeto(self.cena)["pavimentos"]):
+                return False
+            self._ativar(qual)
+            self.planta_forro()
         elif que == "3d":
             self.tres_d()
         elif que == "elevacao":
@@ -2513,7 +2521,7 @@ class Casca:
 
     def _sem_corte(self):
         ativo = self.cena.active_section()
-        if ativo is not None and (ativo.name in (CORTE_PLANTA, elevacoes.CORTE_ELEVACAO)
+        if ativo is not None and (ativo.name in (CORTE_PLANTA, CORTE_FORRO, elevacoes.CORTE_ELEVACAO)
                                   or (ativo.hidden and cortes.vertical(ativo))):
             self.historia.execute(SetActiveSectionCommand(None))
 
@@ -2533,6 +2541,29 @@ class Casca:
         vp.camera.set_view("top")
         vp.set_projection("parallel")
         self._aba("pavimento", E.projeto(self.cena)["ativo"], f"Planta · {E.pavimento(self.cena)['nome']}")
+        vp.update()
+
+    def planta_forro(self):
+        """Planta de forro: corte horizontal logo abaixo da laje que cobre o pavimento, visto de baixo.
+
+        shortcut: é a vista de baixo, espelhada em Y em relação à planta (o norte fica embaixo); para
+        sair na orientação da planta (convenção de forro refletido) falta um espelho na projeção do viewport.
+        """
+        z = E.cota_do_forro(self.cena)
+        plano = next((s for s in self.cena.section_planes if s.name == CORTE_FORRO), None)
+        if plano is None:          # a normal aponta para o lado que some: o de baixo
+            plano = SectionPlane(QVector3D(0, 0, z), QVector3D(0, 0, -1), name=CORTE_FORRO, hidden=True)
+            self.historia.execute(PlaceSectionPlaneCommand(plano))
+        else:
+            plano.point = QVector3D(0, 0, z)
+            self.historia.execute(SetActiveSectionCommand(plano))
+        self.cena.bump_sections()
+        self.cena.selection.clear()
+        self._suspender_3d(True)
+        vp = self.janela.viewport
+        vp.camera.set_view("bottom")
+        vp.set_projection("parallel")
+        self._aba("forro", E.projeto(self.cena)["ativo"], f"Forro · {E.pavimento(self.cena)['nome']}")
         vp.update()
 
     def tres_d(self):

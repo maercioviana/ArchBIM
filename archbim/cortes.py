@@ -19,7 +19,7 @@ from . import elementos as E
 from . import elevacoes as EL
 
 COR = "#1f5f99"
-_INTERNOS = ("Planta ArchBIM", EL.CORTE_ELEVACAO)
+_INTERNOS = ("Planta ArchBIM", "Forro ArchBIM", EL.CORTE_ELEVACAO)
 Z = QVector3D(0, 0, 1)
 
 

@@ -343,6 +343,26 @@ def corte_da_planta(cena) -> float:
     return projeto(cena).get("corte_planta", 1.20)
 
 
+def cota_do_forro(cena, indice=None, folga=0.02):
+    """Altura do plano da planta de forro do pavimento: logo abaixo da laje mais baixa que o cobre.
+
+    Vale a laje cujo fundo fica entre meio metro acima do piso (fora a laje do próprio piso) e o
+    teto do pavimento (cota + altura); sem laje, o próprio teto.
+    """
+    proj = projeto(cena)
+    piso = proj["pavimentos"][proj["ativo"] if indice is None else indice]
+    teto = piso["cota"] + piso["altura"]
+    fundos = []
+    for g, d in todos(cena):
+        if d["tipo"] != "laje" or g.hidden:
+            continue
+        m = _matriz(g)
+        fundo = min((m.map(v.position).z() for v in g.mesh.vertices), default=None)
+        if fundo is not None and piso["cota"] + 0.5 < fundo <= teto + folga:
+            fundos.append(fundo)
+    return min(fundos, default=teto) - folga
+
+
 def definir_corte_da_planta(cena, historia, altura):
     d = projeto(cena)
     d["corte_planta"] = float(altura)
