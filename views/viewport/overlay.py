@@ -469,13 +469,35 @@ class OverlayMixin:
             label = snap.label               # an extension's own words
         if label:
             label += self._snap_context_suffix(getattr(snap, "context", None))
-            font = QFont()
-            font.setPointSize(9)
-            painter.setFont(font)
-            painter.setPen(QPen(QColor(255, 255, 255, 220)))
-            painter.drawText(QPointF(px + 11, py + 17), label)
-            painter.setPen(QPen(color))
-            painter.drawText(QPointF(px + 10, py + 16), label)
+            self._draw_snap_tip(painter, px, py, label, color)
+
+    @staticmethod
+    def _draw_snap_tip(painter: QPainter, px: float, py: float, text: str,
+                       color: QColor) -> None:
+        """The snap's name beside the marker (ArchBIM): black 10 pt text,
+        lightly bold, on a rounded semi-opaque white plate, with a dot in
+        the snap's own colour — readable over any geometry."""
+        font = QFont()
+        font.setPointSize(10)
+        font.setWeight(QFont.DemiBold)
+        painter.save()
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        dot, pad = 8.0, 5.0
+        w = dot + 2 * pad + 4 + metrics.horizontalAdvance(text)
+        h = metrics.height() + 4
+        plate = QRectF(px + 12, py + 6, w, h)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setPen(QPen(QColor(0, 0, 0, 60), 1.0))
+        painter.setBrush(QColor(255, 255, 255, 225))
+        painter.drawRoundedRect(plate, 5, 5)
+        painter.setPen(QPen(color.darker(130), 1.0))
+        painter.setBrush(color)
+        painter.drawEllipse(QRectF(plate.left() + pad, plate.center().y() - dot / 2, dot, dot))
+        painter.setPen(QPen(QColor(0, 0, 0)))
+        painter.drawText(QRectF(plate.left() + pad + dot + 4, plate.top(), w, h),
+                         int(Qt.AlignLeft | Qt.AlignVCenter), text)
+        painter.restore()
 
     def _edit_group_box_corners(self):
         """The eight corners of the dashed box around the group being edited
@@ -1025,13 +1047,7 @@ class OverlayMixin:
             painter.drawRect(QRectF(px - 6, py - 6, 12, 12))
         text = tr(self._SNAP_LABELS.get(label, ""))
         if text:
-            font = QFont()
-            font.setPointSize(9)
-            painter.setFont(font)
-            painter.setPen(QPen(QColor(255, 255, 255, 220)))
-            painter.drawText(QPointF(px + 11, py + 17), text)
-            painter.setPen(QPen(color))
-            painter.drawText(QPointF(px + 10, py + 16), text)
+            self._draw_snap_tip(painter, px, py, text, color)
 
     def _draw_length_label(self, painter: QPainter) -> None:
         tool = self.active_tool
