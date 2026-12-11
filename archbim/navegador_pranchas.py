@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtGui import QVector3D
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton, QTreeWidget, QTreeWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from core.camera import OrbitCamera
 from core.history import AddSceneCommand, Command, CompoundCommand
@@ -188,6 +188,9 @@ class AbaNavegador(QWidget):
         self.escala.setToolTip("Escala do quadro novo; depois ela se edita nas propriedades do quadro.")
         h.addWidget(self.escala, 1)
         v.addLayout(h)
+        carimbo = QPushButton("Editor de carimbo (ABNT)…")
+        carimbo.clicked.connect(lambda: casca.editor_de_carimbo())
+        v.addWidget(carimbo)
 
     def encher(self):
         self.arvore.clear()

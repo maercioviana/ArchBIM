@@ -765,6 +765,7 @@ class Casca:
                            ("Rodapés e rodatetos (modelos)…", lambda: self.modelos_de_moldura()),
                            ("Guarda-corpos e corrimãos (modelos)…", lambda: self.modelos_de_guarda()),
                            ("Lista de materiais…", self.lista_de_materiais),
+                           ("Carimbo da prancha (ABNT)…", self.editor_de_carimbo),
                            ("Atualizar junções dos telhados", self.atualizar_telhados),
                            ("Adicionar pasta de biblioteca…", self.adicionar_pasta),
                            ("Abrir este projeto no IngeTrazo", self.abrir_no_ingetrazo),
@@ -1751,6 +1752,23 @@ class Casca:
         self.janela.viewport.update()
         self.atualizar()
         return grupos
+
+    def prancha_atual(self):
+        """A prancha aberta no compositor; sem ele, a escolhida no livro de layouts ou a primeira."""
+        compositor = getattr(self.janela, "_composer", None)
+        if compositor is not None and compositor.comp in self.cena.compositions:
+            return compositor.comp
+        return self.mapas.layout_atual() or (self.cena.compositions[0] if self.cena.compositions else None)
+
+    def editor_de_carimbo(self):
+        from .janela_carimbo import DialogoCarimbo, modelo_da_prancha
+        comp = self.prancha_atual()
+        if comp is None:
+            self._avisar("Crie uma prancha primeiro (Navegador > Layouts > Novo layout).")
+            return None
+        dialogo = DialogoCarimbo(self, comp, modelo_da_prancha(self.cena, comp))
+        dialogo.exec()
+        return dialogo
 
     def furo_na_laje(self):
         """A ferramenta Laje num método de furo: o contorno desenhado vaza a laje sob ele."""
