@@ -146,10 +146,14 @@ def _plano_laje(f):
     topo = [Polygon([p[:2] for p in fora], [[p[:2] for p in h] for h in furos]).buffer(0)
             for fora, furos in f["faces"] if all(abs(p[2] - f["z0"] - H) <= _TOL for p in fora)]
     uniao = unary_union(topo).buffer(1e-4, join_style="mitre").buffer(-1e-4, join_style="mitre")
-    if uniao.geom_type != "Polygon" or uniao.interiors or not _confere(f["volume"], uniao.area * H):
-        raise ValueError("laje com furos, partida em pedaços ou com volume que não confere")
-    contorno = list(uniao.simplify(1e-3).exterior.coords)[:-1]
-    return {"pontos": [list(p) for p in contorno], "espessura": round(H, 4), "z": f["z0"] + H, "nivel": 0.0}
+    if uniao.geom_type != "Polygon" or not _confere(f["volume"], uniao.area * H):
+        raise ValueError("laje partida em pedaços ou com volume que não confere")
+    limpa = uniao.simplify(1e-3)
+    d = {"pontos": [list(p) for p in list(limpa.exterior.coords)[:-1]], "espessura": round(H, 4),
+         "z": f["z0"] + H, "nivel": 0.0}
+    if limpa.interiors:     # os vazios da placa viram furos da laje
+        d["furos"] = [[list(p) for p in list(h.coords)[:-1]] for h in limpa.interiors]
+    return d
 
 
 def _plano_pilar(f):

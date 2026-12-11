@@ -76,20 +76,38 @@ def _mais(a, b):
     return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
 
 
-def extrusao(contorno, vetor):
-    """Prisma de um contorno plano 3D ao longo de ``vetor``."""
+class FaceFurada(list):
+    """Contorno de face (lista de pontos) com ``furos``: laços de sentido contrário ao contorno."""
+
+    def __init__(self, pontos, furos):
+        super().__init__(pontos)
+        self.furos = furos
+
+
+def _sentido(contorno, vetor):
     n = [0.0, 0.0, 0.0]
     for a, b in zip(contorno, contorno[1:] + contorno[:1]):
         n[0] += (a[1] - b[1]) * (a[2] + b[2])
         n[1] += (a[2] - b[2]) * (a[0] + b[0])
         n[2] += (a[0] - b[0]) * (a[1] + b[1])
-    if sum(i * j for i, j in zip(n, vetor)) < 0:
+    return sum(i * j for i, j in zip(n, vetor))
+
+
+def extrusao(contorno, vetor, furos=()):
+    """Prisma de um contorno plano 3D ao longo de ``vetor``; ``furos`` vazam o prisma de ponta a ponta."""
+    if _sentido(contorno, vetor) < 0:
         contorno = contorno[::-1]
+    furos = [h[::-1] if _sentido(h, vetor) > 0 else list(h) for h in furos]
     topo = [_mais(p, vetor) for p in contorno]
-    faces = [contorno[::-1], topo]
-    for i, a in enumerate(contorno):
-        j = (i + 1) % len(contorno)
-        faces.append([a, contorno[j], topo[j], topo[i]])
+    topos = [[_mais(p, vetor) for p in h] for h in furos]
+    if furos:
+        faces = [FaceFurada(contorno[::-1], [h[::-1] for h in furos]), FaceFurada(topo, topos)]
+    else:
+        faces = [contorno[::-1], topo]
+    for anel, alto in ((contorno, topo), *zip(furos, topos)):
+        for i, a in enumerate(anel):
+            j = (i + 1) % len(anel)
+            faces.append([a, anel[j], alto[j], alto[i]])
     return faces
 
 
@@ -256,6 +274,7 @@ def pecas_laje(p):
     _positivo(espessura=p["espessura"])
     if len(p["pontos"]) < 3:
         raise ValueError("a laje precisa de 3 pontos ou mais")
+    furos = furos_validos(p)
     lista = _camadas_laje(p)
     nucleo = [i for i, c in enumerate(lista) if c[3]] or list(range(len(lista)))
     acima = sum(c[1] for c in lista[:nucleo[0]])
@@ -266,8 +285,36 @@ def pecas_laje(p):
     pecas = []
     for _nome, e, cor, _n in lista:
         topo -= e
-        pecas.append((extrusao([(x, y, topo) for x, y in p["pontos"]], (0.0, 0.0, e)), cor))
+        pecas.append((extrusao([(x, y, topo) for x, y, *_ in p["pontos"]], (0.0, 0.0, e),
+                               [[(x, y, topo) for x, y in h] for h in furos]), cor))
     return pecas
+
+
+def furos_validos(p):
+    """Os furos da laje (``p["furos"]``) conferidos: cada um dentro do contorno e sem tocar os outros."""
+    furos = [[(float(q[0]), float(q[1])) for q in h] for h in p.get("furos") or []]
+    if not furos:
+        return []
+    from shapely.geometry import Polygon
+    laje = Polygon([q[:2] for q in p["pontos"]]).buffer(0)
+    vistos = []
+    for h in furos:
+        f = Polygon(h)
+        if len(h) < 3 or not f.is_valid or f.area < 1e-6:
+            raise ValueError("furo inválido: o contorno precisa de 3 pontos e não pode se cruzar")
+        if not laje.buffer(-1e-4).contains(f):
+            raise ValueError("o furo precisa ficar inteiro dentro da laje")
+        if any(f.intersects(v) for v in vistos):
+            raise ValueError("os furos não podem se tocar")
+        vistos.append(f)
+    return furos
+
+
+def area_laje(p):
+    """Área da laje em planta, já descontados os furos."""
+    def area(pts):
+        return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))) / 2
+    return area([q[:2] for q in p["pontos"]]) - sum(area(h) for h in p.get("furos") or [])
 
 
 def laje(p):

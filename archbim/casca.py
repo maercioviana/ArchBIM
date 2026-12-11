@@ -51,7 +51,7 @@ from . import telhado as TH
 from . import ifc_importar
 from . import laje_paredes as LP
 from . import reforma
-from .ferramentas import METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
+from .ferramentas import FUROS, METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
 from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, extras_de, parametros_de
 from .icones import icone, imagem_programa
 from .mapas import Mapas
@@ -363,6 +363,7 @@ class Casca:
         secao("Projeto")
         for tipo in MODOS:
             botao(tipo, E.TIPOS[tipo][0], tipo, lambda t=tipo: self.ferramenta(t), marcavel=True)
+        botao("furo", "Furo na laje", "casca", self.furo_na_laje)
         botao("converter", "Converter em BIM", "tres_d", self.converter_em_bim)
         secao("Modelagem 3D")
         for chave, rotulo, ic, origem in (
@@ -749,6 +750,9 @@ class Casca:
                            ("Matriz (copiar em série)…", self.abrir_matriz),
                            ("Converter em BIM…", self.converter_em_bim),
                            ("Laje por paredes (seleção)…", self.laje_por_paredes),
+                           ("Furo na laje", self.furo_na_laje),
+                           ("Furos da laje selecionada…", self.furos_da_laje),
+                           ("Ajustar perímetro da laje…", self.ajustar_perimetro),
                            ("Águas do telhado selecionado…", self.aguas_do_telhado),
                            ("Rodapés e rodatetos (modelos)…", lambda: self.modelos_de_moldura()),
                            ("Guarda-corpos e corrimãos (modelos)…", lambda: self.modelos_de_guarda()),
@@ -1135,6 +1139,8 @@ class Casca:
                 botoes.insert(0, ("Lista de materiais…", self.lista_de_materiais))
             if tipo in ("guarda", "escada"):
                 botoes.insert(0, ("Guarda-corpo e modelos…", lambda e=editando: self.modelos_de_guarda(e)))
+            if tipo == "laje" and editando:
+                botoes[:0] = [("Ajustar perímetro…", self.ajustar_perimetro), ("Furos…", self.furos_da_laje)]
             if tipo == "telhado":
                 botoes.insert(0, ("Lista de materiais…", self.lista_de_materiais))
                 if editando:
@@ -1737,6 +1743,78 @@ class Casca:
         self.janela.viewport.update()
         self.atualizar()
         return grupos
+
+    def furo_na_laje(self):
+        """A ferramenta Laje num método de furo: o contorno desenhado vaza a laje sob ele."""
+        if self.parametros["laje"].get("metodo") not in FUROS:
+            self.parametros["laje"]["metodo"] = FUROS[0]
+        self.ferramenta("laje")
+
+    def _laje_selecionada(self):
+        lajes = [g for g in self.cena.selection if (E.dados(g) or {}).get("tipo") == "laje"]
+        if len(lajes) != 1:
+            self._avisar("Selecione uma laje (só uma).")
+            return None
+        return lajes[0]
+
+    def furos_da_laje(self):
+        """Mover, redimensionar ou remover um furo da laje selecionada."""
+        laje = self._laje_selecionada()
+        if laje is None:
+            return None
+        furos = E.dados(laje).get("furos") or []
+        if not furos:
+            self._avisar("Esta laje não tem furos. Use «Furo na laje» para abrir um.")
+            return None
+        nomes = []
+        for i, h in enumerate(furos, 1):
+            xs, ys = [p[0] for p in h], [p[1] for p in h]
+            nomes.append(f"Furo {i}: {max(xs) - min(xs):.2f} × {max(ys) - min(ys):.2f} m em "
+                         f"({(min(xs) + max(xs)) / 2:.2f}; {(min(ys) + max(ys)) / 2:.2f})".replace(".", ","))
+        r = self._perguntar("Furos da laje", [
+            ("furo", "Furo", nomes), ("acao", "Ação", ["mover / redimensionar", "remover"]),
+            ("dx", "Deslocar em X (m)", 0.0), ("dy", "Deslocar em Y (m)", 0.0),
+            ("largura", "Nova largura em X (m; 0 = manter)", 0.0),
+            ("profundidade", "Nova profundidade em Y (m; 0 = manter)", 0.0)])
+        if r is None:
+            return None
+        i = nomes.index(r["furo"])
+        try:
+            if r["acao"] == "remover":
+                novo = E.remover_furo(self.cena, self.historia, laje, i)
+            else:
+                novo = E.editar_furo(self.cena, self.historia, laje, i, r["dx"], r["dy"],
+                                     r["largura"] or None, r["profundidade"] or None)
+        except ValueError as erro:
+            self._avisar(str(erro).capitalize() + ".")
+            return None
+        self._reselecionar(novo)
+        return novo
+
+    def ajustar_perimetro(self):
+        """Alonga ou encurta a laje selecionada em X e Y pela medida digitada (ex.: +0,20 em X)."""
+        laje = self._laje_selecionada()
+        if laje is None:
+            return None
+        r = self._perguntar("Ajustar perímetro da laje", [
+            ("dx", "Alongar em X (m; negativo encurta)", 0.0), ("dy", "Alongar em Y (m; negativo encurta)", 0.0),
+            ("ancora", "Fica parado", list(E.ANCORAS))])
+        if r is None:
+            return None
+        try:
+            novo = E.ajustar_perimetro(self.cena, self.historia, laje, r["dx"], r["dy"], r["ancora"])
+        except ValueError as erro:
+            self._avisar(str(erro).capitalize() + ".")
+            return None
+        self._reselecionar(novo)
+        return novo
+
+    def _reselecionar(self, grupo):
+        self.cena.selection.clear()
+        if grupo is not None:
+            self.cena.selection.add(grupo)
+        self.janela.viewport.update()
+        self.atualizar()
 
     def _centro_da_selecao(self, grupos):
         caixas = [MD._caixa_do_mundo(g) for g in grupos]

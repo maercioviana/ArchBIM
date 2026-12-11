@@ -57,14 +57,25 @@ PLANAS = ("laje", "telhado", "membrana", "morph", "massa", "subregiao", "divisa"
 CAPTURA_VERTICE_PX, CAPTURA_ARESTA_PX = 12.0, 10.0
 #: métodos de geometria da barra, o primeiro é o padrão
 _LINEARES = ("poligonal", "retangular", "retangular rotacionado")
-METODOS = {"parede": _LINEARES, "laje": (*_LINEARES, "por paredes"), "viga": _LINEARES,
+#: furo passante na laje: o contorno desenhado vaza a laje sob ele
+FUROS = ("furo retangular", "furo poligonal", "furo circular")
+METODOS = {"parede": _LINEARES, "laje": (*_LINEARES, "por paredes", *FUROS), "viga": _LINEARES,
            "pilar": ("simples", "dois cliques", "rotacionado"),
            "telhado": ("retangular", "retangular rotacionado", "poligonal"),
            "moldura": ("por ambiente", "encadeada", "retangular"),
            "guarda": ("encadeada", "retangular", "contorno da laje"),
            "cortina": _LINEARES, "membrana": _LINEARES, "morph": _LINEARES, "massa": _LINEARES,
            "subregiao": _LINEARES, "divisa": _LINEARES, "ambiente": ("por ambiente", "poligonal")}
-_CLIQUES = {"retangular": 2, "retangular rotacionado": 3, "dois cliques": 2, "rotacionado": 2}
+_CLIQUES = {"retangular": 2, "retangular rotacionado": 3, "dois cliques": 2, "rotacionado": 2,
+            "furo retangular": 2, "furo circular": 2}
+#: lados do polígono que faz o furo circular
+LADOS_DO_FURO = 32
+
+
+def circulo(centro, borda, lados=LADOS_DO_FURO):
+    r = math.dist(centro, borda)
+    return [[centro[0] + r * math.cos(i * math.tau / lados), centro[1] + r * math.sin(i * math.tau / lados)]
+            for i in range(lados)]
 
 
 def retangulo(a, b, c=None):
@@ -198,7 +209,10 @@ class FerramentaBIM(Tool):
             "por ambiente": "clique dentro do ambiente", "contorno da laje": "clique sobre a laje",
                 "retangular rotacionado": "clique um lado (2 pontos) e a largura",
             "rotacionado": "clique a posição e a direção",
-            "por paredes": "clique as paredes do recinto (ou selecione com a Seta) e tecle Enter"}.get(
+            "por paredes": "clique as paredes do recinto (ou selecione com a Seta) e tecle Enter",
+            "furo retangular": "furo: clique dois cantos opostos sobre a laje",
+            "furo poligonal": "furo: clique o contorno sobre a laje; Enter ou o 1º ponto fecha",
+            "furo circular": "furo: clique o centro e depois a borda"}.get(
             self.metodo, MODOS[self.tipo][1])
         viewport.flash_status(f"{self.name}: {dica}", 8000)
         self._raios = None
@@ -225,7 +239,7 @@ class FerramentaBIM(Tool):
     @property
     def diagonal_span(self):
         """No retângulo o 2º clique é o canto oposto: o traço é uma diagonal."""
-        return self.metodo in ("retangular", "dois cliques")
+        return self.metodo in ("retangular", "dois cliques", "furo retangular")
 
     def on_deactivate(self, viewport) -> None:
         self._limpar()
@@ -408,7 +422,7 @@ class FerramentaBIM(Tool):
         return False
 
     def on_value(self, viewport, value: float) -> bool:
-        if not (self.pontos and self.cursor and value > 0) or self.metodo not in (None, "poligonal", "encadeada"):
+        if not (self.pontos and self.cursor and value > 0) or self.metodo not in (None, "poligonal", "encadeada", "furo poligonal"):
             return False
         a, za = self.pontos[-1], self._z(-1)
         dx, dy = self.cursor[0] - a[0], self.cursor[1] - a[1]
@@ -454,7 +468,9 @@ class FerramentaBIM(Tool):
             viewport.update()
             return
         a, b = self.pontos[0], self.pontos[1]
-        if self.metodo == "dois cliques":
+        if self.metodo in FUROS:
+            self._furar(viewport, circulo(a, b) if self.metodo == "furo circular" else retangulo(a, b))
+        elif self.metodo == "dois cliques":
             self._criar(viewport, {"ponto": [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
                                    "largura": abs(b[0] - a[0]), "profundidade": abs(b[1] - a[1]), "angulo": 0.0})
         elif self.metodo == "rotacionado":
@@ -492,7 +508,9 @@ class FerramentaBIM(Tool):
 
     def terminar(self, viewport, fechar=False):
         minimo = 3 if self.tipo in ("laje", "telhado", "membrana", "malha", "morph", "massa", "subregiao", "ambiente") or fechar else 2
-        if len(self.pontos) >= minimo:
+        if self.metodo == "furo poligonal" and len(self.pontos) >= 3:
+            self._furar(viewport, list(self.pontos))
+        elif len(self.pontos) >= minimo:
             onde = {"pontos": list(self.pontos)}
             if self.tipo in ("parede", "moldura", "guarda", "cortina", "divisa"):
                 onde["fechada"] = fechar
@@ -522,6 +540,13 @@ class FerramentaBIM(Tool):
                 E.criar(viewport.scene, viewport.history, self.tipo, **{**extra, **onde})
         except ValueError as erro:
             viewport.flash_status(f"{self.name}: {erro}", 6000)
+        self._limpar()
+
+    def _furar(self, viewport, contorno):
+        try:
+            E.furar_laje(viewport.scene, viewport.history, contorno)
+        except ValueError as erro:
+            viewport.flash_status(f"Furo na laje: {erro}", 6000)
         self._limpar()
 
     def _ambiente(self, viewport, ponto):
@@ -596,8 +621,11 @@ class FerramentaBIM(Tool):
         z = self._cota()
         fim = self.cursor_z if self.cursor_z is not None else self._z(-1)
         pts = [QVector3D(x, y, h) for (x, y), h in zip([*self.pontos, self.cursor], [*self.alturas, fim])]
-        if self.metodo == "retangular" or self.metodo == "retangular rotacionado" and len(self.pontos) == 2:
+        if self.metodo in ("retangular", "furo retangular") or self.metodo == "retangular rotacionado" and len(self.pontos) == 2:
             cantos = retangulo(*self.pontos, self.cursor)
+            pts = [QVector3D(x, y, z) for x, y in cantos + cantos[:1]]
+        elif self.metodo == "furo circular":
+            cantos = circulo(self.pontos[0], self.cursor)
             pts = [QVector3D(x, y, z) for x, y in cantos + cantos[:1]]
         linhas = list(zip(pts, pts[1:]))
         if self.tipo == "moldura" and self.metodo == "encadeada":       # mostra para que lado o perfil sai

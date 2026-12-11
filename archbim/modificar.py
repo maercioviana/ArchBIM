@@ -33,6 +33,8 @@ def _mundo(g):
 
     if "pontos" in d:
         d["pontos"] = [mapa(*p[:2]) for p in d["pontos"]]
+    if d.get("furos"):
+        d["furos"] = [[mapa(*p[:2]) for p in h] for h in d["furos"]]
     if "ponto" in d:
         d["ponto"] = mapa(*d["ponto"][:2])
     d["z"] = d.get("z", 0.0) + m.column(3).z()
@@ -54,6 +56,8 @@ def _aplicar(d, f, dang=0.0, dz=0.0, eixo=None):
     novo = {k: copy.deepcopy(v) for k, v in d.items() if k not in _NAO_COPIA}
     if "pontos" in novo:
         novo["pontos"] = [list(f(*p[:2])) for p in novo["pontos"]]
+    if novo.get("furos"):               # os furos da laje vão junto com o contorno
+        novo["furos"] = [[list(f(*p[:2])) for p in h] for h in novo["furos"]]
     if "ponto" in novo:
         novo["ponto"] = list(f(*novo["ponto"][:2]))
     if "angulo" in novo:

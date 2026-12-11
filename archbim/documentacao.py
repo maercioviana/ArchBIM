@@ -18,6 +18,7 @@ from core.history import AddDimensionCommand, CompoundCommand, HideCommand, SetP
 
 from . import ambiente as AM
 from . import elementos as E
+from . import geometria as G
 from . import integracao as IT
 from .molduras import _volume
 
@@ -38,7 +39,9 @@ def _pavimento_de(cena, z):
 
 def volume_do_grupo(g) -> float:
     m = g.xform if g.xform is not None else QMatrix4x4()
-    return abs(_volume([[(p.x(), p.y(), p.z()) for p in (m.map(v) for v in f.vertices)] for f in g.mesh.faces]))
+    # os furos têm sentido contrário ao contorno: entram na soma e se descontam sozinhos
+    return abs(_volume([[(p.x(), p.y(), p.z()) for p in (m.map(v) for v in laco)]
+                        for f in g.mesh.faces for laco in (f.vertices, *f.holes)]))
 
 
 def _comprimento(d):
@@ -48,8 +51,7 @@ def _comprimento(d):
 
 
 def _area_poligono(d):
-    pts = d["pontos"]
-    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))) / 2
+    return G.area_laje(d)
 
 
 _BASE = (("N°", lambda d, g, c: d["id"][:6]), ("Pavimento", lambda d, g, c: _pavimento_de(c, d.get("z", 0.0))))

@@ -687,8 +687,8 @@ def molduras_nos_ambientes(cena, historia, ponto=None, **extra):
 
 
 # ---- Guarda-corpo na laje e metro linear ---------------------------------------
-def laje_em(cena, ponto):
-    """(contorno anti-horário no mundo, cota do topo) da laje mais alta sob o ponto (x, y), ou None."""
+def _lajes_em(cena, ponto):
+    """[(cota do topo, ordem, contorno anti-horário no mundo, grupo)] das lajes visíveis sob o ponto (x, y)."""
     achadas = []
     for g, d in todos(cena):
         if d["tipo"] != "laje" or g.hidden:
@@ -697,11 +697,87 @@ def laje_em(cena, ponto):
         contorno = [[q.x(), q.y()] for q in (m.map(QVector3D(x, y, 0.0)) for x, y, *_ in d["pontos"])]
         if M.contem(contorno, ponto):
             topo = max(m.map(v.position).z() for v in g.mesh.vertices)
-            achadas.append((topo, len(achadas), contorno if M._area(contorno) > 0 else contorno[::-1]))
+            achadas.append((topo, len(achadas), contorno if M._area(contorno) > 0 else contorno[::-1], g))
+    return achadas
+
+
+def laje_em(cena, ponto):
+    """(contorno anti-horário no mundo, cota do topo) da laje mais alta sob o ponto (x, y), ou None."""
+    achadas = _lajes_em(cena, ponto)
     if not achadas:
         return None
-    topo, _i, contorno = max(achadas)
+    topo, _i, contorno, _g = max(achadas, key=lambda a: a[:2])
     return contorno, topo
+
+
+# ---- Furos e perímetro da laje ---------------------------------------------------
+def furar_laje(cena, historia, contorno, laje=None):
+    """Furo passante (todas as camadas) com ``contorno`` no mundo, na laje dada ou na mais alta sob ele."""
+    if len(contorno) < 3:
+        raise ValueError("o furo precisa de 3 pontos ou mais")
+    centro = (sum(p[0] for p in contorno) / len(contorno), sum(p[1] for p in contorno) / len(contorno))
+    if laje is None:
+        achadas = _lajes_em(cena, centro)
+        if not achadas:
+            raise ValueError("desenhe o furo sobre uma laje")
+        laje = max(achadas, key=lambda a: a[:2])[3]
+    inversa, _ok = _matriz(laje).inverted()
+    local = [[round(q.x(), 6), round(q.y(), 6)] for q in (inversa.map(QVector3D(p[0], p[1], 0.0)) for p in contorno)]
+    return editar(cena, historia, laje, furos=[*(dados(laje).get("furos") or []), local])
+
+
+def remover_furo(cena, historia, laje, indice):
+    furos = list(dados(laje).get("furos") or [])
+    if not 0 <= indice < len(furos):
+        raise ValueError("este furo não existe")
+    del furos[indice]
+    return editar(cena, historia, laje, furos=furos)
+
+
+def editar_furo(cena, historia, laje, indice, dx=0.0, dy=0.0, largura=None, profundidade=None):
+    """Desloca o furo e, se pedido, muda a largura (X) e a profundidade (Y) dele a partir do centro."""
+    furos = [list(map(list, h)) for h in dados(laje).get("furos") or []]
+    if not 0 <= indice < len(furos):
+        raise ValueError("este furo não existe")
+    h = furos[indice]
+    xs, ys = [p[0] for p in h], [p[1] for p in h]
+    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    sx = largura / (max(xs) - min(xs)) if largura else 1.0
+    sy = profundidade / (max(ys) - min(ys)) if profundidade else 1.0
+    furos[indice] = [[round(cx + dx + (p[0] - cx) * sx, 6), round(cy + dy + (p[1] - cy) * sy, 6)] for p in h]
+    return editar(cena, historia, laje, furos=furos)
+
+
+#: lado que fica parado ao ajustar o perímetro
+ANCORAS = ("centro", "lado esquerdo (−X)", "lado direito (+X)", "lado de baixo (−Y)", "lado de cima (+Y)")
+
+
+def perimetro_ajustado(d, dx, dy, ancora="centro"):
+    """(pontos, furos) da laje alongada ``dx`` em X e ``dy`` em Y; o contorno escala a partir da âncora
+    e cada furo é levado junto (o centro dele acompanha a escala, a medida do furo não muda)."""
+    pts = [list(p[:2]) for p in d["pontos"]]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    largura, fundo = max(xs) - min(xs), max(ys) - min(ys)
+    if largura + dx <= 1e-3 or fundo + dy <= 1e-3:
+        raise ValueError("a laje ficaria sem largura ou sem profundidade")
+    ax = {ANCORAS[1]: min(xs), ANCORAS[2]: max(xs)}.get(ancora, (min(xs) + max(xs)) / 2)
+    ay = {ANCORAS[3]: min(ys), ANCORAS[4]: max(ys)}.get(ancora, (min(ys) + max(ys)) / 2)
+    sx, sy = (largura + dx) / largura, (fundo + dy) / fundo
+
+    def escala(p):
+        return [round(ax + (p[0] - ax) * sx, 6), round(ay + (p[1] - ay) * sy, 6)]
+
+    furos = []
+    for h in d.get("furos") or []:
+        cx, cy = sum(p[0] for p in h) / len(h), sum(p[1] for p in h) / len(h)
+        nx, ny = escala((cx, cy))
+        furos.append([[round(p[0] + nx - cx, 6), round(p[1] + ny - cy, 6)] for p in h])
+    return [escala(p) for p in pts], furos
+
+
+def ajustar_perimetro(cena, historia, laje, dx, dy, ancora="centro"):
+    pontos, furos = perimetro_ajustado(dados(laje), dx, dy, ancora)
+    return editar(cena, historia, laje, pontos=pontos, **({"furos": furos} if furos else {}))
 
 
 def guarda_na_laje(cena, historia, ponto, **extra):
@@ -782,7 +858,7 @@ def _grupo(d, pecas, camada, matriz):
     triangulos = set()
     for faces, nome_cor in pecas:
         for pts in faces:
-            f = malha.add_face([QVector3D(*p) for p in pts])
+            f = malha.add_face([QVector3D(*p) for p in pts], [[QVector3D(*p) for p in h] for h in getattr(pts, "furos", ())])
             # uma camada de composição traz a própria cor
             f.attrs["color"] = nome_cor if isinstance(nome_cor, tuple) else cores.get(nome_cor) or (*cor, 1.0)
             if len(pts) == 3:
