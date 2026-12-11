@@ -84,4 +84,4 @@ def test_laje_em_3d_adota_o_nivel_da_face_horizontal_clicada():
     assert t.nivel == 3.0                       # topo da parede
     t = ferramenta("laje")
     t._nivelar(com_face(lado))
-    assert t.nivel is None                      # lado da parede: a altura clicada não é um nível
+    assert t.nivel == 3.0                       # lado da parede: a altura clicada também vale (0.28)

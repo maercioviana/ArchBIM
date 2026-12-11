@@ -51,6 +51,10 @@ INCLINAVEIS = ("parede", "viga", "guarda", "malha")
 #: capturas sem altura própria: o ponto fica na altura do anterior
 NIVELADAS = ("none", "on_face", "grid", "axis", "axis_inference", "alinhado", "paralelo")
 CAPTURA_PX = 12
+#: ferramentas cujos pontos ficam todos num plano horizontal: o 1º clique fixa o plano
+PLANAS = ("laje", "telhado", "membrana", "morph", "massa", "subregiao", "divisa", "ambiente")
+#: raios de captura dessas ferramentas: o vértice ganha da aresta perto de um canto
+CAPTURA_VERTICE_PX, CAPTURA_ARESTA_PX = 12.0, 10.0
 #: métodos de geometria da barra, o primeiro é o padrão
 _LINEARES = ("poligonal", "retangular", "retangular rotacionado")
 METODOS = {"parede": _LINEARES, "laje": _LINEARES, "viga": _LINEARES,
@@ -184,6 +188,7 @@ class FerramentaBIM(Tool):
         self.cursor = None
         self.nivel = None      # altura do 1º ponto, quando ele é um ponto do modelo fora do pavimento
         self.alturas, self.cursor_z = [], None      # altura de cada ponto; altura sob o cursor
+        self._raios, self._cota_mostrada = None, None
 
     # ---- ciclo -----------------------------------------------------------
     def on_activate(self, viewport) -> None:
@@ -194,6 +199,11 @@ class FerramentaBIM(Tool):
                 "retangular rotacionado": "clique um lado (2 pontos) e a largura",
             "rotacionado": "clique a posição e a direção"}.get(self.metodo, MODOS[self.tipo][1])
         viewport.flash_status(f"{self.name}: {dica}", 8000)
+        self._raios = None
+        if self.tipo in PLANAS and hasattr(viewport, "snap_threshold_px"):
+            self._raios = (viewport.snap_threshold_px, viewport.edge_snap_threshold_px)
+            viewport.snap_threshold_px, viewport.edge_snap_threshold_px = CAPTURA_VERTICE_PX, CAPTURA_ARESTA_PX
+        self._cota_mostrada = None
 
     @property
     def metodo(self):
@@ -217,6 +227,9 @@ class FerramentaBIM(Tool):
 
     def on_deactivate(self, viewport) -> None:
         self._limpar()
+        if getattr(self, "_raios", None):
+            viewport.snap_threshold_px, viewport.edge_snap_threshold_px = self._raios
+            self._raios = None
 
     def on_cancel(self, viewport) -> None:
         self._limpar()
@@ -248,31 +261,27 @@ class FerramentaBIM(Tool):
             return piso["cota"] + (self.parametros.get("base") or piso["altura"])
         return piso["cota"]
 
-    def _nivelar(self, ctx):
-        """No 1º clique, o plano de trabalho acompanha o ponto do modelo clicado (vista 3D)."""
-        if self.pontos or self.tipo == "moldura":       # rodapé e rodateto seguem o piso do pavimento
-            return
+    def _nivel_sob(self, ctx):
+        """A cota que o 1º clique daria ao plano de trabalho (vista 3D), ou None (vale o pavimento)."""
+        if self.pontos or self.tipo == "moldura" or vista_de_topo(ctx.viewport):
+            return None                 # rodapé segue o piso; em planta vale a cota do pavimento
         kind = ctx.snap.kind if ctx.snap is not None else "none"
         z = ctx.world.z()
         if self.tipo == "telhado":      # um canto no piso ou na laje não é o apoio do telhado
             piso = E.pavimento(self.janela.viewport.scene)["cota"] if self.janela.viewport is not None else 0.0
             ponto = kind in PONTOS and z > piso + 1.0
-        else:
-            ponto = kind in PONTOS or (self.tipo == "laje" and kind == "on_face" and self._face_horizontal(ctx))
-        self.nivel = z if ponto and not vista_de_topo(ctx.viewport) else None
+        else:                           # ponto, aresta ou face, em qualquer altura e inclinação
+            ponto = kind in PONTOS or (self.tipo in PLANAS and kind == "on_face")
+        return z if ponto else None
 
-    @staticmethod
-    def _face_horizontal(ctx):
-        """A face sob o cursor é plana na horizontal (topo de parede, laje, chão)?"""
-        escolher = getattr(ctx.viewport, "pick_face_placement", None)
-        if escolher is None:
-            return False
-        face, lugar = escolher(ctx.screen.x(), ctx.screen.y())
-        if face is None:
-            return False
-        from core.snap import face_plane_world
-        normal = face_plane_world(face, getattr(lugar, "xform", None))[1]
-        return abs(normal.normalized().z()) > 0.94
+    def _nivelar(self, ctx):
+        """No 1º clique, o plano de trabalho acompanha o ponto do modelo clicado (vista 3D)."""
+        if self.pontos or self.tipo == "moldura":
+            return
+        self.nivel = self._nivel_sob(ctx)
+        if self.tipo in PLANAS and hasattr(ctx.viewport, "flash_status"):
+            ctx.viewport.flash_status(f"{self.name}: plano na cota {self._cota():+.2f} m"
+                                      + ("" if self.nivel is not None else " (pavimento)"), 6000)
 
     def magnet_off_plane(self):
         """Só parede e viga, em 3D, podem subir ou descer (ímã de Z e ângulos verticais)."""
@@ -332,8 +341,9 @@ class FerramentaBIM(Tool):
         de = (self.pontos[-1] if self.pontos and self.tipo in DIRECIONAIS and not self.diagonal_span
               and getattr(casca, "orto", False) else None)
         kind = ctx.snap.kind if ctx.snap is not None else "none"
-        if self.tipo == "telhado" and kind == "on_face" and not vista_de_topo(ctx.viewport):
-            # uma face de outro nível (laje, chão) está sob o cursor: o ponto vai para o plano do telhado
+        if self.tipo in PLANAS and kind == "on_face" and not vista_de_topo(ctx.viewport) \
+                and (self.pontos or self.tipo == "telhado"):
+            # plano travado: uma face de outro nível sob o cursor não puxa o ponto; vale o raio no plano
             acerto = ctx.viewport._ray_hit_plane((ctx.screen.x(), ctx.screen.y()),
                                                  (QVector3D(0, 0, self._z(-1)), QVector3D(0, 0, 1)))
             if acerto is not None:
@@ -356,6 +366,12 @@ class FerramentaBIM(Tool):
     def on_hover(self, ctx: ToolContext) -> None:
         self.cursor = self._ajustar(ctx)
         self.cursor_z = self._altura_sob(ctx) if self.pontos else None
+        if self.tipo in PLANAS and not self.pontos and self.tipo != "telhado":
+            z = self._nivel_sob(ctx)            # a cota que o clique vai capturar, no rótulo da barra de status
+            if z is not None and hasattr(ctx.viewport, "flash_status") \
+                    and (self._cota_mostrada is None or abs(z - self._cota_mostrada) > 1e-4):
+                ctx.viewport.flash_status(f"{self.name}: o clique fixa o plano na cota {z:+.2f} m", 4000)
+            self._cota_mostrada = z
 
     def on_click(self, ctx: ToolContext) -> None:
         if self.tipo in VAOS:
@@ -538,6 +554,18 @@ class FerramentaBIM(Tool):
         viewport.update()
 
     # ---- prévia ----------------------------------------------------------
+    def value_label(self):
+        """Junto do cursor: antes do 1º clique, a cota que ele vai fixar; depois, o comprimento do trecho."""
+        if self.tipo in PLANAS and not self.pontos and self.cursor is not None and self._cota_mostrada is not None:
+            z = self._cota_mostrada
+            return f"cota {z:+.2f} m".replace(".", ","), QVector3D(self.cursor[0], self.cursor[1], z)
+        trechos = self.rubber_band_lines()
+        if len(trechos) != 1:
+            return None
+        a, b = trechos[0]
+        from core.units import fmt_len
+        return fmt_len((b - a).length()), (a + b) * 0.5
+
     def rubber_band_lines(self):
         if not self.pontos or self.cursor is None:
             return []

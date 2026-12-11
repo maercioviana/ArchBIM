@@ -1,50 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Painéis acopláveis: flutuam, mudam de borda e a arrumação volta ao reabrir, por ambiente."""
-import os
-import sys
-import tempfile
-
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QDockWidget, QTabBar, QTabWidget
 
-_DADOS = tempfile.mkdtemp()
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-from PySide6.QtCore import QSettings, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDockWidget, QTabBar, QTabWidget  # noqa: E402
-
-
-@pytest.fixture(scope="module")
-def app():
-    os.environ.update(APPDATA=_DADOS, LOCALAPPDATA=_DADOS, INGETRAZO_USER_LIBRARY=_DADOS)
-    a = QApplication.instance() or QApplication(sys.argv[:1])
-    a.setApplicationName("ArchBIMpaineis")
-    a.setOrganizationName("ArchBIMpaineis")
-    QSettings.setDefaultFormat(QSettings.IniFormat)
-    for escopo in (QSettings.UserScope, QSettings.SystemScope):
-        QSettings.setPath(QSettings.IniFormat, escopo, _DADOS)
-    from core import i18n
-    i18n.set_language("pt-BR")
-    return a
-
-
-def _janela():
-    from archbim import casca
-    from views.main_window import MainWindow
-    w = MainWindow()
-    w.resize(1300, 800)
-    w.show()
-    w.load_extensions()
-    c = casca.montar(w)
-    QApplication.processEvents()
-    return w, c
-
-
-def _fechar(w):
-    for doc in list(w._documents):
-        doc.saved_content = doc.viewport.scene.content_version
-    w._saved_version = w.viewport.scene.version
-    w.close()
-    QApplication.processEvents()
+from conftest import abrir_janela as _janela, fechar_janela as _fechar
 
 
 def _dock(w, nome):
