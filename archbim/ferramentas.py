@@ -285,12 +285,58 @@ class FerramentaBIM(Tool):
             return None                 # rodapé segue o piso; em planta vale a cota do pavimento
         kind = ctx.snap.kind if ctx.snap is not None else "none"
         z = ctx.world.z()
+        if kind not in PONTOS:
+            # sem captura de ponto (capturas desligadas, ou o rótulo era alinhamento/face): vale o modelo
+            # sob o cursor, lido pelo raio, e não o ponto que a base pôs no plano de trabalho do chão
+            z = self._z_do_modelo(ctx)
+            if z is None:
+                if kind != "on_face" or self.tipo == "telhado":
+                    return None
+                z = ctx.world.z()
         if self.tipo == "telhado":      # um canto no piso ou na laje não é o apoio do telhado
             piso = E.pavimento(self.janela.viewport.scene)["cota"] if self.janela.viewport is not None else 0.0
-            ponto = kind in PONTOS and z > piso + 1.0
-        else:                           # ponto, aresta ou face, em qualquer altura e inclinação
-            ponto = kind in PONTOS or (self.tipo in PLANAS and kind == "on_face")
-        return z if ponto else None
+            return z if z > piso + 1.0 else None
+        return z if kind in PONTOS or self.tipo in PLANAS else None
+
+    @staticmethod
+    def _z_do_modelo(ctx):
+        """Cota do modelo sob o cursor (vista 3D): o raio acha a face da frente; numa face em pé, a aresta
+        dela a poucos pixels do cursor (o topo da parede) manda. None se o raio não acha face."""
+        vp = ctx.viewport
+        if not hasattr(vp, "pick_face_inference") or ctx.screen is None:
+            return None
+        x, y = ctx.screen.x(), ctx.screen.y()
+        face = lugar = None
+        # num canto o cursor pode estar logo fora da silhueta: procura a face a poucos pixels
+        for dx, dy in ((0, 0), (4, 4), (-4, 4), (4, -4), (-4, -4), (0, 6), (6, 0), (0, -6), (-6, 0)):
+            face, lugar = vp.pick_face_inference(x + dx, y + dy)
+            if face is not None:
+                break
+        origem, direcao = vp._pixel_to_ray(x, y)
+        if face is None or origem is None or direcao is None:
+            return None
+        m = getattr(lugar, "xform", None)
+        pts = [m.map(v) if m is not None else QVector3D(v) for v in face.vertices]
+        n = QVector3D(0.0, 0.0, 0.0)
+        for a, b in zip(pts, pts[1:] + pts[:1]):
+            n += QVector3D.crossProduct(a, b)
+        if n.length() < 1e-9 or abs(QVector3D.dotProduct(n, direcao)) < 1e-12:
+            return None
+        acerto = origem + direcao * (QVector3D.dotProduct(n, pts[0] - origem) / QVector3D.dotProduct(n, direcao))
+        if abs(n.normalized().z()) > 0.9:
+            return acerto.z()
+        melhor = None
+        for a, b in zip(pts, pts[1:] + pts[:1]):
+            pa, pb = vp._world_to_pixel(a), vp._world_to_pixel(b)
+            if pa is None or pb is None:
+                continue
+            (ax, ay), (bx, by) = pa[:2], pb[:2]
+            dx, dy = bx - ax, by - ay
+            t = min(max(((x - ax) * dx + (y - ay) * dy) / ((dx * dx + dy * dy) or 1.0), 0.0), 1.0)
+            dist = math.hypot(ax + dx * t - x, ay + dy * t - y)
+            if dist <= CAPTURA_VERTICE_PX and (melhor is None or dist < melhor[0]):
+                melhor = (dist, a.z() + (b.z() - a.z()) * t)
+        return melhor[1] if melhor else acerto.z()
 
     def _nivelar(self, ctx):
         """No 1º clique, o plano de trabalho acompanha o ponto do modelo clicado (vista 3D)."""
@@ -359,11 +405,12 @@ class FerramentaBIM(Tool):
         de = (self.pontos[-1] if self.pontos and self.tipo in DIRECIONAIS and not self.diagonal_span
               and getattr(casca, "orto", False) else None)
         kind = ctx.snap.kind if ctx.snap is not None else "none"
-        if self.tipo in PLANAS and kind == "on_face" and not vista_de_topo(ctx.viewport) \
-                and (self.pontos or self.tipo == "telhado"):
-            # plano travado: uma face de outro nível sob o cursor não puxa o ponto; vale o raio no plano
-            acerto = ctx.viewport._ray_hit_plane((ctx.screen.x(), ctx.screen.y()),
-                                                 (QVector3D(0, 0, self._z(-1)), QVector3D(0, 0, 1)))
+        if self.tipo in PLANAS and kind in ("on_face", "none") and not vista_de_topo(ctx.viewport):
+            # plano travado: uma face de outro nível sob o cursor não puxa o ponto; vale o raio no plano.
+            # No 1º clique o plano é o do modelo sob o cursor (o topo da parede), não o chão.
+            z = self._z(-1) if self.pontos or self.tipo == "telhado" else self._nivel_sob(ctx)
+            acerto = None if z is None else ctx.viewport._ray_hit_plane(
+                (ctx.screen.x(), ctx.screen.y()), (QVector3D(0, 0, z), QVector3D(0, 0, 1)))
             if acerto is not None:
                 p = (acerto.x(), acerto.y())
         # um canto ou meio de aresta já capturado pela base vale mais que o esquadro
