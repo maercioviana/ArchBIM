@@ -1,0 +1,2554 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A tela do ArchBIM sobre a janela do IngeTrazo, na disposição do ArchiCAD:
+caixa de ferramentas à esquerda, caixa de informações no topo, navegador à
+direita e opções rápidas embaixo."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer
+from PySide6.QtGui import QAction, QIcon, QKeySequence, QVector3D
+from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog, QHBoxLayout, QDialog, QTabBar,
+                               QDialogButtonBox, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
+                               QFormLayout, QListWidget, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QCheckBox, QTableWidget, QTableWidgetItem, QToolBar, QToolButton,
+                               QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+
+from core.dimension import Dimension
+from core.history import AddDimensionCommand, CompoundCommand, DeleteDimensionsCommand, DeleteSectionPlanesCommand, PlaceSectionPlaneCommand, SetActiveSectionCommand
+from core.paths import user_log_dir
+from core.section import SectionPlane
+from core.snap import SNAP_TOGGLES, disabled_snap_toggles, set_disabled_snap_toggles
+
+from . import __version__
+from .aguas import DialogoAguas
+from .janela_guarda import DialogoGuardas
+from .janela_molduras import DialogoMolduras
+from . import cortes
+from . import cortes3d
+from . import cotagem
+from . import matriz as MZ
+from . import orcamento_ui
+from . import cotas
+from . import parametros
+from . import regua
+from . import elevacoes
+from . import escadas
+from . import guarda
+from . import molduras as M
+from . import bibliotecas
+from . import ambiente as AM
+from . import converter
+from . import integracao as IT
+from . import documentacao as DOC
+import math
+from . import modificar as MD
+from . import elementos as E
+from . import telhado as TH
+from . import ifc_importar
+from . import reforma
+from .ferramentas import METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
+from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, extras_de, parametros_de
+from .icones import icone, imagem_programa
+from .mapas import Mapas
+from .materiais import DialogoMateriais
+
+CORTE_PLANTA = "Planta ArchBIM"
+#: quantos parâmetros cabem na caixa do topo; o resto fica em «Todos os parâmetros»
+NA_CAIXA = 4
+NA_CAIXA_DE = {"telhado": 7, "moldura": 5, "escada": 10, "guarda": 5, "cortina": 5, "janela_canto": 6,
+               "membrana": 5, "malha": 4, "morph": 4, "massa": 3, "subregiao": 3, "divisa": 3, "estacionamento": 4, "trelica": 5, "ambiente": 3}
+#: barra das ferramentas estruturais, depois de Definição padrão, Camada e Método
+BARRA = {"parede": ("referencia", "estrutura", "composicao", "perfil", "espessura", "altura", "forma_topo",
+                    "altura_pico", "elevacao"),
+         "laje": ("plano", "estrutura", "composicao", "espessura", "nivel"),
+         "viga": ("referencia", "estrutura", "composicao", "secao", "largura", "profundidade", "topo"),
+         "pilar": ("secao", "largura", "profundidade", "altura", "angulo")}
+SECOES_BASICAS = ("retangular", "circular")
+SEM_CAMADA = "(do pavimento)"
+ANGULOS_POLARES = (90, 45, 30, 22.5, 15, 5)
+
+#: Formatos fechados: nenhum leitor livre; a saída é exportar no programa de origem.
+FECHADOS = {
+    **dict.fromkeys((".rvt", ".rfa", ".rte", ".rft"), ("Autodesk Revit", "IFC (ou DWG)")),
+    **dict.fromkeys((".pln", ".pla", ".tpl", ".gsm", ".lcf", ".mod", ".bpn"), ("Graphisoft ArchiCAD", "IFC (ou DWG)")),
+    **dict.fromkeys((".nwd", ".nwf", ".nwc"), ("Autodesk Navisworks", "IFC")),
+    **dict.fromkeys((".fcstd",), ("FreeCAD", "IFC, DXF ou OBJ")),
+    **dict.fromkeys((".blend",), ("Blender", "IFC, glTF ou OBJ")),
+    **dict.fromkeys((".3ds", ".max", ".fbx"), ("3ds Max / FBX", "glTF, OBJ ou COLLADA")),
+}
+ABRIVEIS = (".igz", ".ifc", ".skp", ".dwg", ".dxf", ".dae", ".obj", ".stl", ".glb")
+
+FOLHA = """
+QMainWindow, QToolBar, QDockWidget, QStatusBar { background: #d9dadc; color: #1f2327; }
+QMenuBar { background: #e9eaec; color: #1f2327; }
+QToolBar { border: 0; border-bottom: 1px solid #b4b6ba; spacing: 3px; padding: 2px; }
+QDockWidget::title { background: #c7c9cd; padding: 4px 8px; }
+QTreeWidget { background: #f4f5f6; color: #1f2327; border: 1px solid #b4b6ba; }
+QTreeWidget::item:selected { background: #2f6fb3; color: white; }
+QWidget#caixa, QWidget#info { background: #d9dadc; }
+QWidget#caixa QToolButton { text-align: left; border: 1px solid transparent; border-radius: 3px; padding: 3px; }
+QWidget#caixa QToolButton { padding: 1px 3px; }
+QWidget#caixa QToolButton:hover { background: #eef0f2; border-color: #9fa3a8; }
+QWidget#caixa QToolButton:checked { background: #b9d3ee; border-color: #2f6fb3; }
+QLabel#secao { background: #c7c9cd; font-weight: 600; padding: 3px 6px; }
+QLabel#titulo_info { font-weight: 600; padding: 0 10px; }
+"""
+
+
+def _menus(janela) -> dict:
+    """{«Menu/Submenu/Ação» sem reticências: QAction}."""
+    achados = {}
+
+    def descer(menu, prefixo):
+        for a in menu.actions():
+            nome = prefixo + a.text().replace("&", "").rstrip("….")
+            achados.setdefault(nome, a)
+            if a.menu():
+                descer(a.menu(), nome + "/")
+
+    for a in janela.menuBar().actions():
+        if a.menu():
+            descer(a.menu(), a.text().replace("&", "") + "/")
+    return achados
+
+
+def _arquivo_biblioteca() -> Path:
+    return user_log_dir() / "biblioteca.json"
+
+
+def minha_biblioteca() -> list:
+    try:
+        dados = json.loads(_arquivo_biblioteca().read_text(encoding="utf-8"))
+        return [(n, t, p) for n, t, p in dados if t in E.TIPOS and isinstance(p, dict)]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def mudancas_do_item(tipo, params):
+    """O que trocar num elemento já criado por um item da biblioteca.
+
+    As chaves que algum item do mesmo tipo define voltam ao padrão antes: sem isso a tesoura ou a telha
+    do item anterior ficaria no elemento.
+    """
+    chaves = {k for _c, _n, t, p in E.BIBLIOTECA if t == tipo for k in p}
+    padrao = parametros_de(tipo)
+    novo = {**{k: padrao[k] for k in chaves if padrao.get(k) is not None}, **params}
+    return {k: v for k, v in novo.items() if k not in ("metodo", "fechada")}
+
+
+def guardar_na_biblioteca(nome, tipo, parametros):
+    itens = [i for i in minha_biblioteca() if i[0] != nome] + [(nome, tipo, parametros)]
+    destino = _arquivo_biblioteca()
+    novo = destino.with_suffix(".tmp")
+    novo.write_text(json.dumps(itens, ensure_ascii=False, indent=1), encoding="utf-8")
+    novo.replace(destino)
+
+
+def ingetrazo_exe():
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA", "") + r"\Programs"):
+        p = Path(base or "") / "IngeTrazo" / "ingetrazo.exe"
+        if p.is_file():
+            return p
+    return None
+
+
+class Conferencia(QDialog):
+    """A lista do que foi reconhecido, para conferir antes de converter."""
+
+    def __init__(self, dono, itens):
+        super().__init__(dono)
+        self.setWindowTitle("Converter em BIM")
+        self.resize(860, 480)
+        self.itens = itens
+        self.tabela = t = QTableWidget(len(itens), 4)
+        t.setHorizontalHeaderLabels(["Objeto", "Tipo", "O que vai acontecer", "Reconhecido por"])
+        t.verticalHeader().hide()
+        t.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tipos = []
+        for i, item in enumerate(itens):
+            nome = QTableWidgetItem(item.nome)
+            nome.setCheckState(Qt.Checked if item.marcado else Qt.Unchecked)
+            t.setItem(i, 0, nome)
+            combo = QComboBox()
+            combo.addItem("(deixar como está)", None)
+            for chave, valor in E.TIPOS.items():
+                if chave not in ("objeto", "moldura", "guarda", *E.N.TIPOS):    # o conversor não adivinha essas peças
+                    combo.addItem(valor[0], chave)
+            combo.setCurrentIndex(combo.findData(item.tipo))
+            combo.currentIndexChanged.connect(lambda _, n=i: self._mudar(n))
+            t.setCellWidget(i, 1, combo)
+            self.tipos.append(combo)
+            t.setItem(i, 2, QTableWidgetItem(item.resumo))
+            t.setItem(i, 3, QTableWidgetItem(item.por))
+        t.resizeColumnsToContents()
+        t.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        botoes = QDialogButtonBox()
+        botoes.addButton("Converter", QDialogButtonBox.AcceptRole)
+        botoes.addButton("Cancelar", QDialogButtonBox.RejectRole)
+        botoes.accepted.connect(self.accept)
+        botoes.rejected.connect(self.reject)
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel("Desmarque o que não quiser mudar. Os convertidos trocam o objeto original "
+                           "(cor e textura passam a ser as do ArchBIM); Ctrl+Z desfaz."))
+        v.addWidget(t)
+        v.addWidget(botoes)
+
+    def _mudar(self, n):
+        converter.definir_tipo(self.itens[n], self.tipos[n].currentData())
+        self.tabela.item(n, 2).setText(self.itens[n].resumo)
+
+    def accept(self):
+        for i, item in enumerate(self.itens):
+            item.marcado = self.tabela.item(i, 0).checkState() == Qt.Checked
+        super().accept()
+
+
+class Casca:
+    def __init__(self, janela):
+        self.janela = janela
+        self.menus = _menus(janela)
+        self.faltando = []
+        #: parâmetros de cada ferramenta, lembrados durante a sessão
+        self.parametros = {t: parametros_de(t) for t in E.TIPOS}
+        self.orto = False
+        self.selecionados = []
+        self.botoes = {}
+        self._visto = None
+        self.selecionado = None
+        self.ultimo_tipo = None          # a barra de criação continua mostrando a última ferramenta
+        self.filtro_reforma = reforma.FILTROS[0]
+        janela.setWindowIcon(QIcon(imagem_programa()))
+        janela.setStyleSheet(FOLHA)
+        for barra in janela.findChildren(QToolBar):
+            barra.hide()
+        janela.viewport.setMinimumSize(320, 260)
+        self._barra_padrao()
+        self._caixa_informacoes()
+        self._caixa_ferramentas()
+        self._paineis()
+        self._opcoes_rapidas()
+        self._barra_das_abas()
+        self._auxilios()
+        self._menu_archbim()
+        self._menu_integracao()
+        self._menu_documentacao()
+        self._abridores()
+        janela._archbim_menu = self.menu_do_botao_direito
+        self.elevacao_aberta = None
+        self.ref_cota, self.campos_cota = "zero", {}
+        self.clique_nas_cotas = cotas.CliqueNasCotas(self)
+        self.regua = regua.Regua(self)                     # instalados depois: recebem o clique antes
+        self.alt_clique = parametros.AltClique(self)
+        self.capturado, self.painel3d = None, None
+        janela.viewport._archbim_overlay = self._sobre_a_vista
+        self.corte_aberto = None                         # uid do último corte aberto ou criado
+        janela._tools["section"] = cortes.Corte(self)      # no lugar do Plano de Seção da base
+        janela._tools["pushpull"] = PuxarArchBIM(self)       # puxar o topo de uma parede muda a altura dela
+        # shortcut: consulta periódica em vez de sinais; trocar se a base ganhar um sinal de seleção.
+        self.relogio = QTimer(janela)
+        self.relogio.timeout.connect(self.atualizar)
+        self.relogio.start(250)
+        self.atualizar()
+
+    @property
+    def cena(self):
+        return self.janela.viewport.scene
+
+    @property
+    def historia(self):
+        return self.janela.viewport.history
+
+    # ---- montagem --------------------------------------------------------
+    def _acao(self, rotulo, nome_icone, origem, atalho=None):
+        """QAction da casca: ``origem`` é um caminho de menu da base ou uma função."""
+        if callable(origem):
+            executar = origem
+        else:
+            original = self.menus.get(origem)
+            if original is None:
+                self.faltando.append(origem)
+                return None
+            executar = original.trigger
+        a = QAction(icone(nome_icone), rotulo, self.janela)
+        if atalho:
+            a.setShortcut(QKeySequence(atalho))
+            self.janela.addAction(a)
+        a.triggered.connect(lambda _=False: QTimer.singleShot(0, executar))
+        return a
+
+    def _barra(self, titulo, nome, area=Qt.TopToolBarArea):
+        b = QToolBar(titulo, self.janela)
+        b.setObjectName(nome)
+        b.setMovable(False)
+        b.setIconSize(QSize(20, 20))
+        self.janela.addToolBar(area, b)
+        b.show()
+        return b
+
+    def _barra_padrao(self):
+        b = self._barra("Padrão", "ab_padrao")
+        for item in (("Novo", "novo", "Arquivo/Novo"), ("Abrir (qualquer formato)", "abrir", self.abrir),
+                     ("Salvar", "salvar", "Arquivo/Salvar"), None, ("Desfazer", "desfazer", "Editar/Desfazer"),
+                     ("Refazer", "refazer", "Editar/Refazer"), None, ("Planta do pavimento", "planta", self.planta),
+                     ("Vista 3D", "tres_d", self.tres_d), ("Enquadrar tudo", "enquadrar", "Câmera/Zoom Extensões"),
+                     None, ("Pranchas", "pranchas", "Arquivo/Compositor de folhas")):
+            if item is None:
+                b.addSeparator()
+                continue
+            a = self._acao(*item)
+            if a is not None:
+                b.addAction(a)
+        self.janela.addToolBarBreak(Qt.TopToolBarArea)
+
+    def _caixa_informacoes(self):
+        """Duas linhas: a de criação, sempre visível, e a de edição logo abaixo, só com seleção."""
+        def linha(titulo, nome):
+            b = self._barra(titulo, nome)
+            b.setFixedHeight(44)
+            rolagem = QScrollArea()
+            rolagem.setWidgetResizable(True)
+            rolagem.setFrameShape(QScrollArea.NoFrame)
+            rolagem.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            rolagem.setMinimumWidth(200)
+            b.addWidget(rolagem)
+            return b, rolagem
+
+        self.barra_criacao, self.criacao_rolagem = linha("Barra de criação", "ab_info")
+        self.janela.addToolBarBreak(Qt.TopToolBarArea)
+        self.barra_edicao, self.edicao_rolagem = linha("Barra de edição", "ab_edicao")
+        self.barra_edicao.hide()
+        self.campos = {}
+
+    def _caixa_ferramentas(self):
+        pagina = QWidget(objectName="caixa")
+        v = QVBoxLayout(pagina)
+        v.setContentsMargins(4, 4, 4, 4)
+        v.setSpacing(1)
+
+        def secao(titulo):
+            v.addWidget(QLabel(titulo, objectName="secao"))
+
+        def botao(chave, rotulo, nome_icone, executar, atalho=None, marcavel=False):
+            a = self._acao(rotulo, nome_icone, executar, atalho)
+            if a is None:
+                return
+            b = QToolButton()
+            b.setDefaultAction(a)
+            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            b.setIconSize(QSize(16, 16))
+            b.setMinimumWidth(130)
+            a.setCheckable(marcavel)
+            self.botoes[chave] = a
+            v.addWidget(b)
+
+        secao("Seleção")
+        botao("selecionar", "Seta", "selecionar", "Ferramentas/Selecionar")
+        botao("capturar", "Capturar parâmetros", "medir", self.conta_gotas)      # Alt+clique
+        botao("injetar", "Aplicar parâmetros", "puxar", self.seringa)           # Ctrl+Alt+clique
+        secao("Projeto")
+        for tipo in MODOS:
+            botao(tipo, E.TIPOS[tipo][0], tipo, lambda t=tipo: self.ferramenta(t), marcavel=True)
+        botao("converter", "Converter em BIM", "tres_d", self.converter_em_bim)
+        secao("Modelagem 3D")
+        for chave, rotulo, ic, origem in (
+                ("linha", "Linha", "linha", "Desenhar/Linha"),
+                ("retangulo", "Retângulo", "retangulo", "Desenhar/Formas/Retângulo"),
+                ("circulo", "Círculo", "circulo", "Desenhar/Formas/Círculo"),
+                ("puxar", "Empurrar/Puxar", "puxar", "Ferramentas/Empurrar / Puxar"),
+                ("mover", "Mover", "mover", "Ferramentas/Mover"),
+                ("girar", "Rotacionar", "girar", "Ferramentas/Rotacionar")):
+            botao(chave, rotulo, ic, origem)
+        secao("Modificar")
+        for chave, rotulo, ic in (("matriz", "Matriz", "matriz"), ("espelhar", "Espelhar por eixo", "espelhar"),
+                                  ("alinhar", "Alinhar", "alinhar"), ("aparar", "Aparar para o canto", "aparar"),
+                                  ("dividir", "Dividir elemento", "dividir")):
+            botao("mod_" + chave, rotulo, ic, lambda q=chave: self.modificar(q))
+        botao("mod_trelica", "Editar treliça", "trelica", self.editar_trelica)
+        secao("Operações com sólidos")
+        for chave, rotulo, ic in (("solid_union", "União", "uniao"), ("solid_subtract", "Subtração", "subtracao"),
+                                  ("solid_intersect", "Interseção", "intersecao"), ("solid_trim", "Recorte", "recorte"),
+                                  ("solid_split", "Divisão", "divisao"), ("outer_shell", "Casca externa", "casca")):
+            botao(chave, rotulo, ic, lambda k=chave: self.janela._tool_actions[k].trigger())
+        secao("Documentação")
+        botao("cota", "Cota", "cota", "Ferramentas/Dimensão")
+        botao("texto", "Texto", "texto", "Ferramentas/Texto")
+        botao("corte", "Corte", "corte", "Ferramentas/Plano de Seção")
+        botao("medir", "Medir", "medir", "Ferramentas/Fita Métrica")
+        botao("corte3d", "Corte 3D", "corte", self.cortes_3d)
+        v.addStretch(1)
+        rolagem = QScrollArea()
+        rolagem.setWidget(pagina)
+        rolagem.setWidgetResizable(True)
+        rolagem.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        rolagem.setMinimumWidth(pagina.sizeHint().width() + 20)
+        self.dock_ferramentas = self._dock("Ferramentas", "ab_ferramentas", rolagem, Qt.LeftDockWidgetArea)
+
+    def _dock(self, titulo, nome, widget, area):
+        d = QDockWidget(titulo, self.janela)
+        d.setObjectName(nome)
+        d.setWidget(widget)
+        self.janela.addDockWidget(area, d)
+        d.show()
+        return d
+
+    def _paineis(self):
+        w = self.janela
+        existentes = {x.objectName(): x for x in w.findChildren(QDockWidget) if not x.objectName().startswith("ab_")}
+        for d in existentes.values():
+            d.hide()
+        self.navegador = QTreeWidget()
+        self.navegador.setHeaderHidden(True)
+        self.navegador.itemClicked.connect(self._navegar)
+        self.biblioteca = QTreeWidget()
+        self.biblioteca.setHeaderHidden(True)
+        self.biblioteca.itemClicked.connect(self._usar_item)
+        painel = QWidget(objectName="info")
+        v = QVBoxLayout(painel)
+        v.setContentsMargins(2, 2, 2, 2)
+        v.setSpacing(2)
+        self.busca = QLineEdit()
+        self.busca.setPlaceholderText("Procurar na biblioteca…")
+        self.busca.setClearButtonEnabled(True)
+        self.busca.textChanged.connect(self.filtrar_biblioteca)
+        adicionar = QPushButton("Adicionar pasta…")
+        adicionar.clicked.connect(lambda _=False: QTimer.singleShot(0, self.adicionar_pasta))
+        for x in (self.busca, self.biblioteca, adicionar):
+            v.addWidget(x)
+        self.mapas = Mapas(self)
+        self.abas = QTabWidget()
+        self.abas.setDocumentMode(True)
+        for widget, rotulo, dica in ((self.navegador, "Projeto", "Mapa de projeto"),
+                                     (self.mapas.painel_vistas, "Vistas", "Mapa de vistas"),
+                                     (self.mapas.painel_livro, "Layouts", "Livro de layouts")):
+            self.abas.setTabToolTip(self.abas.addTab(widget, rotulo), dica)
+        nav = self._dock("Navegador", "ab_navegador", self.abas, Qt.RightDockWidgetArea)
+        bib = self._dock("Biblioteca", "ab_biblioteca", painel, Qt.RightDockWidgetArea)
+        w.splitDockWidget(nav, bib, Qt.Vertical)
+        ref = self._dock("Reforma", "ab_reforma", self._paleta_reforma(), Qt.RightDockWidgetArea)
+        w.tabifyDockWidget(bib, ref)
+        bib.raise_()
+        anterior = nav
+        for nome in ("tray_properties", "tray_layers", "tray_bim"):
+            if nome in existentes:
+                w.addDockWidget(Qt.RightDockWidgetArea, existentes[nome])
+                w.tabifyDockWidget(anterior, existentes[nome])
+                existentes[nome].show()
+        nav.raise_()
+        self.docks = {"nav": nav, "bib": bib, **existentes}
+        w.resizeDocks([nav, bib], [270, 270], Qt.Horizontal)
+        self._encher_biblioteca()
+
+    # ---- reforma ----------------------------------------------------------
+    def _paleta_reforma(self):
+        painel = QWidget(objectName="info")
+        v = QVBoxLayout(painel)
+        v.setContentsMargins(4, 4, 4, 4)
+        v.addWidget(QLabel("Filtro de exibição:"))
+        self.combo_filtro = QComboBox()
+        self.combo_filtro.addItems(reforma.FILTROS)
+        self.combo_filtro.currentTextChanged.connect(self.filtrar_reforma)
+        v.addWidget(self.combo_filtro)
+        v.addWidget(QLabel("Marcar a seleção como:"))
+        for rotulo, situacao in (("Existente", "existente"), ("A demolir", "demolir"), ("Novo", "novo")):
+            b = QPushButton(rotulo)
+            cor = "#%02x%02x%02x" % tuple(round(c * 255) for c in reforma.CORES[situacao][:3])
+            b.setStyleSheet(f"border-left: 10px solid {cor}; padding: 4px;")
+            b.clicked.connect(lambda _=False, s=situacao: QTimer.singleShot(0, lambda: self.marcar_reforma(s)))
+            v.addWidget(b)
+        v.addWidget(QLabel("Elementos novos nascem como:"))
+        self.combo_nascem = QComboBox()
+        for situacao, rotulo in (("existente", "existente"), ("demolir", "a demolir"), ("novo", "novo")):
+            self.combo_nascem.addItem(rotulo, situacao)
+        self.combo_nascem.currentIndexChanged.connect(self.nascer_como)
+        v.addWidget(self.combo_nascem)
+        v.addStretch(1)
+        return painel
+
+    def filtrar_reforma(self, filtro):
+        self.filtro_reforma = filtro
+        if self.combo_filtro.currentText() != filtro:
+            self.combo_filtro.setCurrentText(filtro)
+        reforma.aplicar(self.cena, filtro)
+        self.janela.viewport.update()
+
+    def marcar_reforma(self, situacao):
+        escolhidos = [g for g in self.cena.selection if E.dados(g)]
+        if not escolhidos:
+            self.janela.viewport.flash_status("Selecione elementos do ArchBIM", 4000)
+            return
+        for g in escolhidos:
+            if g in self.cena.groups:          # editar a parede já refaz os vãos dela
+                E.editar(self.cena, self.historia, g, reforma=situacao)
+        self.cena.selection.clear()
+        self._visto = None
+        self.atualizar()
+        self.janela.viewport.update()
+
+    def nascer_como(self, _indice=0):
+        for parametros in self.parametros.values():
+            parametros["reforma"] = self.combo_nascem.currentData()
+
+    def _opcoes_rapidas(self):
+        b = self.barra_rapidas = self._barra("Opções rápidas", "ab_rapidas", Qt.BottomToolBarArea)
+        b.addWidget(QLabel(" Pavimento: "))
+        self.combo_pavimento = QComboBox()
+        self.combo_pavimento.activated.connect(self._ativar)
+        b.addWidget(self.combo_pavimento)
+        for item in (("Novo pavimento", "novo", self.novo_pavimento), ("Planta", "planta", self.planta),
+                     ("3D", "tres_d", self.tres_d), ("Enquadrar", "enquadrar", "Câmera/Zoom Extensões"),
+                     ("Perspectiva/Paralela", "retangulo", "Câmera/Alternar Perspectiva / Paralela")):
+            a = self._acao(*item)
+            if a is not None:
+                botao = QToolButton()
+                botao.setDefaultAction(a)
+                botao.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+                b.addWidget(botao)
+        b.addSeparator()
+        self.acao_orto = a = QAction("Ortogonal (F8)", self.janela)
+        a.setCheckable(True)
+        a.setShortcut(QKeySequence("F8"))
+        a.setToolTip("Parede, laje, viga e escada só na horizontal ou na vertical da planta")
+        a.toggled.connect(self.definir_orto)
+        self.janela.addAction(a)
+        botao = QToolButton()
+        botao.setDefaultAction(a)
+        b.addWidget(botao)
+
+    def definir_orto(self, ligado):
+        self.orto = bool(ligado)
+        if ligado:
+            self.acao_polar.setChecked(False)      # como no AutoCAD: um ou outro
+        self.janela.viewport.flash_status("Ortogonal ligado" if ligado else "Ortogonal desligado", 3000)
+
+    # ---- auxílios de desenho: snaps, polar, grade e linhas auxiliares ----
+    def _auxilios(self):
+        w = self.janela
+        b = self._barra("Auxílios de desenho", "ab_auxilios", Qt.BottomToolBarArea)
+        self.barra_auxilios = b
+
+        def botao(acao, menu=None):
+            t = QToolButton()
+            t.setDefaultAction(acao)
+            t.setToolButtonStyle(Qt.ToolButtonTextOnly)
+            if menu is not None:
+                t.setMenu(menu)
+                t.setPopupMode(QToolButton.MenuButtonPopup)
+            b.addWidget(t)
+            return t
+
+        def acao(rotulo, dica, fn, marcavel=False, atalho=None):
+            a = QAction(rotulo, w)
+            a.setToolTip(dica)
+            a.setCheckable(marcavel)
+            if atalho:
+                a.setShortcut(QKeySequence(atalho))
+                w.addAction(a)
+            (a.toggled if marcavel else a.triggered).connect(fn)
+            return a
+
+        # snaps: o botão liga e desliga todos; a seta escolhe um a um (menu da base)
+        self._snaps_antes = ()
+        self.acao_snaps = acao("Snaps", "Liga/desliga a captura de pontos; a seta escolhe quais",
+                               self.definir_snaps, True)
+        self.acao_snaps.setChecked(len(disabled_snap_toggles()) < len(SNAP_TOGGLES))
+        botao(self.acao_snaps, w._inference_menu)
+
+        angulos = QMenu(w)
+        self.acao_polar = acao("Polar (F10)", "Rastreamento polar: o traço gruda em múltiplos do ângulo",
+                               self.definir_polar, True, "F10")
+        self.passo_polar = 45
+        self.acoes_angulo = {}
+        for g in ANGULOS_POLARES:
+            a = angulos.addAction(f"{g:g}°")
+            a.setCheckable(True)
+            a.setChecked(g == self.passo_polar)
+            a.triggered.connect(lambda _=False, g=g: self.angulo_polar(g))
+            self.acoes_angulo[g] = a
+        botao(self.acao_polar, angulos)
+        b.addSeparator()
+
+        # grade: as ações são as da base (F7 mostrar, F9 encaixar), por documento
+        for a, rotulo in ((w._act_grid_show, "Grade (F7)"), (w._act_grid_snap, "Encaixar na grade (F9)")):
+            a.setIconText(rotulo)
+            botao(a)
+        a = w._act_grid_settings
+        a.setIconText("Espaçamento…")
+        botao(a)
+        b.addSeparator()
+
+        b.addWidget(QLabel(" Auxiliares: "))
+        for rotulo, dica, modo in (("Linha", "Linha auxiliar por dois pontos", "livre"),
+                                   ("Horizontal", "Linha auxiliar horizontal por um ponto", "h"),
+                                   ("Vertical", "Linha auxiliar vertical por um ponto", "v"),
+                                   ("Prumo Z", "Linha auxiliar na direção Z (altura) por um ponto", "z")):
+            botao(acao(rotulo, dica, lambda _=False, m=modo: self.linha_auxiliar(m)))
+        for rotulo, dica, chave in (("Paralela", "Clique numa aresta ou auxiliar, afaste e digite a distância", "tape"),
+                                    ("Angular", "Linha auxiliar em um ângulo (transferidor)", "protractor"),
+                                    ("Ponto", "Ponto auxiliar", "guide_point")):
+            botao(acao(rotulo, dica, lambda _=False, c=chave: w._tool_actions[c].trigger()))
+        unidades = QMenu(w)
+        self.acao_regua = acao("Régua", "Réguas nas bordas, nas vistas paralelas; arraste delas para criar guias",
+                               self.definir_regua, True)
+        self.acoes_unidade = {}
+        for codigo, nome in regua.NOMES.items():
+            a = unidades.addAction(nome)
+            a.setCheckable(True)
+            a.triggered.connect(lambda _=False, c=codigo: self.unidade_da_regua(c))
+            self.acoes_unidade[codigo] = a
+        botao(self.acao_regua, unidades)
+        self.acao_ver_guias = acao("Mostrar", "Mostra ou oculta as linhas e pontos auxiliares", self.ver_guias, True)
+        self.acao_ver_guias.setChecked(True)
+        botao(self.acao_ver_guias)
+        botao(acao("Apagar todas", "Apaga todas as auxiliares (Ctrl+Z desfaz)",
+                   lambda _=False: w._on_delete_guides()))
+
+    # ---- régua ---------------------------------------------------------------
+    def _sobre_a_vista(self, g):
+        vp = self.janela.viewport
+        vp._archbim_margem = self.regua.margem()
+        cotas.desenhar(g, self)
+        self.regua.desenhar(g)
+        for codigo, a in self.acoes_unidade.items():
+            a.setChecked(codigo == self.regua.unidade)
+        if self.acao_regua.isChecked() != self.regua.ativa:
+            self.acao_regua.setChecked(self.regua.ativa)
+
+    def definir_regua(self, ligada):
+        if ligada == self.regua.ativa:
+            return
+        self.regua.definir(ativa=ligada)
+        if ligada and not regua.serve(self.janela.viewport.camera):
+            self.janela.viewport.flash_status("A régua aparece na planta, nas elevações e nos cortes", 6000)
+
+    def unidade_da_regua(self, codigo):
+        self.regua.definir(ativa=True, unidade=codigo)
+
+    def definir_snaps(self, ligado):
+        """Desligar e religar devolve a escolha que estava marcada no menu."""
+        if ligado == (len(disabled_snap_toggles()) < len(SNAP_TOGGLES)):
+            return
+        if ligado:
+            set_disabled_snap_toggles(self._snaps_antes)
+        else:
+            self._snaps_antes = disabled_snap_toggles()
+            set_disabled_snap_toggles([t.key for t in SNAP_TOGGLES])
+        self.janela._inferences_changed()
+
+    def definir_polar(self, ligado):
+        vp = self.janela.viewport
+        vp.polar_deg = self.passo_polar if ligado else None
+        if ligado:
+            self.acao_orto.setChecked(False)
+        vp.flash_status(f"Rastreamento polar {self.passo_polar:g}°" if ligado else "Polar desligado", 3000)
+
+    def angulo_polar(self, graus):
+        self.passo_polar = graus
+        for g, a in self.acoes_angulo.items():
+            a.setChecked(g == graus)
+        if self.acao_polar.isChecked():
+            self.definir_polar(True)
+        else:
+            self.acao_polar.setChecked(True)
+
+    def linha_auxiliar(self, modo="livre"):
+        if not self.acao_ver_guias.isChecked():
+            self.acao_ver_guias.setChecked(True)
+        vp = self.janela.viewport
+        vp.set_active_tool(LinhaAuxiliar(self.janela, modo))
+        vp.setFocus()
+        self.atualizar()
+
+    def ver_guias(self, ligado):
+        cena = self.cena
+        if cena.display_style.show_guides == ligado:
+            return
+        cena.display_style.show_guides = ligado
+        if not ligado:
+            for g in cena.guides:
+                cena.selection.discard(g)
+        cena.version += 1
+        self.janela.viewport.update()
+
+    def _menu_archbim(self):
+        menu = QMenu("ArchBIM", self.janela)
+        for rotulo, fn in (("Abrir qualquer formato…", self.abrir), ("Novo pavimento…", self.novo_pavimento),
+                           ("Pavimentos e níveis…", self.pavimentos),
+                           ("Preferências do projeto…", self.preferencias_do_projeto),
+                           ("Ambiente de trabalho…", self.ambiente_de_trabalho),
+                           ("Nova elevação (marcar na planta)", self.nova_elevacao),
+                           ("Renomear a elevação aberta…", self.renomear_elevacao),
+                           ("Excluir a elevação aberta", self.excluir_elevacao),
+                           ("Ajustar o corte (ângulo e posição)…", self.ajustar_corte),
+                           ("Excluir o corte", self.excluir_corte),
+                           ("Cortes 3D (vários planos)…", self.cortes_3d),
+                           ("Capturar parâmetros (Alt+clique)", self.conta_gotas),
+                           ("Aplicar parâmetros (Ctrl+Alt+clique)", self.seringa),
+                           ("Apagar elemento selecionado", self.apagar),
+                           ("Matriz (copiar em série)…", self.abrir_matriz),
+                           ("Converter em BIM…", self.converter_em_bim),
+                           ("Águas do telhado selecionado…", self.aguas_do_telhado),
+                           ("Rodapés e rodatetos (modelos)…", lambda: self.modelos_de_moldura()),
+                           ("Guarda-corpos e corrimãos (modelos)…", lambda: self.modelos_de_guarda()),
+                           ("Lista de materiais…", self.lista_de_materiais),
+                           ("Atualizar junções dos telhados", self.atualizar_telhados),
+                           ("Adicionar pasta de biblioteca…", self.adicionar_pasta),
+                           ("Abrir este projeto no IngeTrazo", self.abrir_no_ingetrazo),
+                           ("Sobre o ArchBIM", self.sobre)):
+            menu.addAction(self._acao(rotulo, "retangulo", fn))
+        todos = self._acao("Todos os parâmetros…", "planta", self.todos_parametros, "Ctrl+Shift+T")
+        menu.insertAction(menu.actions()[8], todos)
+        exportar = self.menus.get("Arquivo/Exportar/IFC (BIM)")
+        if exportar is not None:
+            menu.insertAction(menu.actions()[1], exportar)
+        self.janela.menuBar().insertMenu(self.janela.menuBar().actions()[1], menu)
+        for caminho in ("Ajuda/Procurar atualizações", "Ajuda/Novidades", "Janela/Idioma",
+                        "Arquivo/Nova Janela"):
+            if caminho in self.menus:
+                self.menus[caminho].setVisible(False)
+
+    # ---- documentação (listas, cotas automáticas, modelos de vista, revisões, publicação) ----------
+    def _menu_documentacao(self):
+        menu = QMenu("Documentação", self.janela)
+        listas = menu.addMenu("Listas (quadros)")
+        for nome in DOC.LISTAS:
+            listas.addAction(nome).triggered.connect(lambda _=False, n=nome: self.lista(n))
+        menu.addAction("Cotas automáticas (planta, elevação ou corte)…").triggered.connect(self.cotas_automaticas)
+        menu.addAction("Cotar paredes automaticamente").triggered.connect(self.cotar_paredes)
+        menu.addAction("Orçamento e cronograma…").triggered.connect(self.orcamento)
+        menu.addAction("Modelos de vista…").triggered.connect(self.modelos_de_vista)
+        menu.addSeparator()
+        menu.addAction("Revisões…").triggered.connect(self.revisoes)
+        menu.addAction("Publicar o projeto…").triggered.connect(self.publicar)
+        bar = self.janela.menuBar()
+        bar.insertMenu(bar.actions()[3], menu)
+        self.menu_documentacao = menu
+
+    def lista(self, nome):
+        """Mostra a lista numa tabela, com «Exportar CSV…»."""
+        cab, linhas = DOC.listar(self.cena, nome)
+        d = QDialog(self.janela)
+        d.setWindowTitle(f"Lista — {nome}")
+        d.resize(820, 420)
+        caixa = QVBoxLayout(d)
+        tabela = QTableWidget(len(linhas), len(cab))
+        tabela.setHorizontalHeaderLabels(cab)
+        for i, linha in enumerate(linhas):
+            for j, v in enumerate(linha):
+                tabela.setItem(i, j, QTableWidgetItem(str(v)))
+        tabela.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        tabela.setEditTriggers(QTableWidget.NoEditTriggers)
+        caixa.addWidget(tabela)
+        caixa.addWidget(QLabel(f"{len(linhas)} linhas" if linhas else "Nenhum elemento deste tipo no projeto."))
+        botoes = QDialogButtonBox(QDialogButtonBox.Close)
+        csv_ = botoes.addButton("Exportar CSV…", QDialogButtonBox.ActionRole)
+        botoes.rejected.connect(d.reject)
+        d.tabela = tabela
+
+        def exportar():
+            caminho, _ = QFileDialog.getSaveFileName(d, "Exportar lista", f"{nome}.csv", "CSV (*.csv)")
+            if caminho:
+                DOC.para_csv(cab, linhas, caminho)
+                self.janela.viewport.flash_status(f"Lista gravada em {caminho}", 6000)
+        csv_.clicked.connect(exportar)
+        caixa.addWidget(botoes)
+        d.exec()
+
+    def cotar_paredes(self):
+        grupos = [g for g in self.cena.selection if (E.dados(g) or {}).get("tipo") in ("parede", "cortina")] or None
+        try:
+            n = DOC.cotar_paredes(self.cena, self.historia, grupos)
+        except ValueError as erro:
+            self._avisar(str(erro))
+            return
+        self.janela.viewport.flash_status(f"{n} cotas criadas (camada Cotas)", 6000)
+        self.janela.viewport.update()
+
+    def cotas_automaticas(self):
+        resposta = self._perguntar("Cotas automáticas", [
+            ("modo", "Cotas", list(cotagem.MODOS[::-1])),
+            ("afastamento", "Afastamento das cotas externas (m)", "0,8")])
+        if resposta is None:
+            return
+        try:
+            self.criar_cotas(resposta["modo"], float(str(resposta["afastamento"]).replace(",", ".")))
+        except ValueError as erro:
+            self._avisar(str(erro))
+
+    def criar_cotas(self, modo, afastamento=0.8):
+        """Cota a vista aberta; as cotas automáticas anteriores dessa vista são refeitas."""
+        vp = self.janela.viewport
+        camera = vp.camera
+        plano = self.cena.active_section()
+        if camera.perspective or self.abas.currentIndex() < 0:
+            raise ValueError("abra uma planta, uma elevação ou um corte (pelo navegador) antes de cotar")
+        if camera.pitch > 1.5:
+            if plano is None or abs(plano.normal.z()) < 0.99:
+                raise ValueError("abra a planta de um pavimento antes de cotar")
+            cotas = cotagem.planta(self.cena, plano.point.z() - 0.02, modo, afastamento)
+        else:
+            corte = self.abas.tabData(self.abas.currentIndex())[0] == "corte"
+            frente = camera.forward()
+            direita = QVector3D.crossProduct(frente, QVector3D(0, 0, 1))
+            cotas = cotagem.vertical(self.cena, direita, frente, modo, afastamento,
+                                     plano.point if corte and plano is not None else None)
+        nome = cotagem.PREFIXO + self.abas.tabText(self.abas.currentIndex())
+        camada = E._camada(self.cena, nome)
+        velhas = [DeleteDimensionsCommand([c for c in self.cena.dimensions if c.layer == nome])]
+        novas = [AddDimensionCommand(Dimension(a, b, desvio, layer=camada, axis=eixo))
+                 for a, b, desvio, eixo in cotas]
+        E._executar(self.historia, CompoundCommand(velhas + novas))
+        self._mostrar_cotas_da_aba()
+        self._enquadrar()
+        vp.flash_status(f"{len(novas)} cotas criadas (camada «{nome}»); duplo clique no valor edita o texto", 7000)
+        vp.update()
+        return len(novas)
+
+    def _enquadrar(self):
+        """Enquadrar tudo, incluindo as linhas das cotas automáticas da aba aberta."""
+        self.janela._on_zoom_extents()
+        i = self.abas.currentIndex()
+        cotas_da_aba = [c for c in self.cena.dimensions
+                        if i >= 0 and c.layer == cotagem.PREFIXO + self.abas.tabText(i)]
+        limites = self.janela._extents_bounds()
+        if not cotas_da_aba or limites is None:
+            return
+        pts = [p for c in cotas_da_aba for p in (c.a + c.offset, c.b + c.offset)] + list(limites)
+        folga = QVector3D(0.4, 0.4, 0.4)                          # o texto passa da linha
+        self.janela.viewport.camera.fit_box(
+            QVector3D(*(min(p.toTuple()[k] for p in pts) for k in range(3))) - folga,
+            QVector3D(*(max(p.toTuple()[k] for p in pts) for k in range(3))) + folga)
+        self.janela.viewport.update()
+
+    def _mostrar_cotas_da_aba(self):
+        """Cada vista mostra só as cotas automáticas dela."""
+        i = self.abas.currentIndex()
+        atual = cotagem.PREFIXO + self.abas.tabText(i) if i >= 0 else None
+        for camada in self.cena.layers:
+            if camada.name.startswith(cotagem.PREFIXO):
+                camada.visible = camada.name == atual
+        self.cena.version += 1
+
+    def orcamento(self):
+        dialogo = orcamento_ui.DialogoOrcamento(self.janela, self.cena, self.historia)
+        dialogo.setAttribute(Qt.WA_DeleteOnClose)
+        dialogo.open()
+        return dialogo
+
+    def modelos_de_vista(self):
+        modelos = DOC.modelos_de_vista(self.cena)
+        acao = self._perguntar("Modelos de vista", [
+            ("acao", "O que fazer", ["aplicar", "salvar o atual como…", "excluir"]),
+            ("modelo", "Modelo (existente, para aplicar/excluir; novo nome, para salvar)", next(iter(modelos), "")),
+            ("ocultos", "Tipos ocultos (separados por vírgula), ao salvar", "")])
+        if acao is None:
+            return
+        try:
+            if acao["acao"] == "aplicar":
+                DOC.aplicar_modelo(self.cena, self.historia, acao["modelo"])
+            elif acao["acao"] == "excluir":
+                DOC.excluir_modelo(self.cena, self.historia, acao["modelo"])
+            else:
+                DOC.salvar_modelo(self.cena, self.historia, acao["modelo"],
+                                  [t.strip() for t in acao["ocultos"].split(",") if t.strip()])
+        except ValueError as erro:
+            self._avisar(str(erro))
+        self.janela.viewport.update()
+
+    def revisoes(self):
+        lista = DOC.revisoes(self.cena)
+        resumo = "\n".join(f"{r['rev']}  {r['data']}  {r['descricao']} ({r['autor']})" for r in lista) or "Nenhuma revisão ainda."
+        r = self._perguntar("Revisões — " + resumo.replace("\n", " | ")[:120],
+                            [("descricao", "Descrição da nova revisão", ""), ("autor", "Autor (vazio = o do projeto)", "")])
+        if r is None or not r["descricao"].strip():
+            return
+        try:
+            rev = DOC.nova_revisao(self.cena, self.historia, r["descricao"], r["autor"])
+        except ValueError as erro:
+            self._avisar(str(erro))
+            return
+        self.janela.viewport.flash_status(f"Revisão {rev['rev']} registrada", 6000)
+
+    def publicar(self):
+        pasta = QFileDialog.getExistingDirectory(self.janela, "Publicar em…", str(IT.pasta_de_troca().parent / "Publicado"))
+        if not pasta:
+            return
+
+        def pdf(destino):
+            if not self.cena.compositions:
+                return []
+            self.janela._ensure_composer().export_all_pdf(str(destino), list(self.cena.compositions))
+            return [destino] if Path(destino).is_file() else []
+        try:
+            arquivos = DOC.publicar(self.cena, pasta, pdf)
+        except (ValueError, OSError) as erro:
+            self._avisar(str(erro))
+            return
+        self.janela.viewport.flash_status(f"{len(arquivos)} arquivos publicados em {pasta}", 8000)
+        return arquivos
+
+    # ---- integração com os outros programas -------------------------------------------------
+    def _menu_integracao(self):
+        menu = QMenu("Integração", self.janela)
+        abrir = menu.addMenu("Abrir programa")
+        enviar = menu.addMenu("Enviar o modelo para")
+        for nome, info in IT.PROGRAMAS.items():
+            instalado = IT.executavel(nome) is not None
+            a = abrir.addAction(f"{nome}" + ("" if instalado else "  (não instalado)"))
+            a.setEnabled(instalado)
+            a.triggered.connect(lambda _=False, n=nome: self.abrir_parceiro(n))
+            formato = {"ifc": "IFC", "igz": "modelo 3D", "dxf": "planta em DXF"}[info["formato"]]
+            b = enviar.addAction(f"{nome}  ({formato})")
+            b.setEnabled(instalado)
+            b.triggered.connect(lambda _=False, n=nome: self.enviar_para(n))
+        c = menu.addAction("Enviar ao ClashBIM junto com os outros IFC da pasta de troca")
+        c.triggered.connect(lambda: self.enviar_para("ClashBIM", com_outros=True))
+        menu.addSeparator()
+        menu.addAction("Receber da pasta de troca…").triggered.connect(self.receber_da_troca)
+        menu.addAction("Abrir a pasta de troca").triggered.connect(self.abrir_pasta_de_troca)
+        menu.addAction("Programas instalados…").triggered.connect(self.programas_instalados)
+        self.janela.menuBar().insertMenu(self.janela.menuBar().actions()[2], menu)
+        self.menu_integracao = menu
+
+    def _nome_do_projeto(self):
+        nome = AM.ler(self.cena)["info"]["nome"]
+        atual = getattr(self.janela, "_current_path", None)
+        return nome or (Path(atual).stem if atual else "projeto")
+
+    def abrir_parceiro(self, nome):
+        try:
+            IT.abrir(nome)
+        except (ValueError, OSError) as erro:
+            self._avisar(str(erro))
+
+    def enviar_para(self, nome, com_outros=False):
+        try:
+            arquivo = IT.exportar(self.cena, nome, self._nome_do_projeto())
+            arquivos = [arquivo] + (IT.outros_modelos(arquivo.parent, arquivo) if com_outros else [])
+            IT.abrir(nome, arquivos)
+        except (ValueError, OSError) as erro:
+            self._avisar(str(erro))
+            return None
+        if not IT.PROGRAMAS[nome]["linha_de_comando"]:
+            QApplication.clipboard().setText(str(arquivo))
+            QMessageBox.information(
+                self.janela, "Integração",
+                f"O {nome} foi aberto. Ele importa a base pela própria tela:\n\n"
+                f"1. use «Importar base DWG/DXF»;\n2. escolha {arquivo.name}.\n\n"
+                f"O caminho do arquivo foi copiado: {arquivo}")
+        self.janela.viewport.flash_status(f"Enviado ao {nome}: {arquivo.name}", 6000)
+        return arquivo
+
+    def receber_da_troca(self):
+        pasta = IT.pasta_de_troca()
+        caminho, _ = QFileDialog.getOpenFileName(
+            self.janela, "Receber da pasta de troca", str(pasta), "Modelos (*.ifc *.igz *.dxf *.dwg);;Todos os arquivos (*)")
+        if caminho:
+            self.janela.open_path(Path(caminho))
+
+    def abrir_pasta_de_troca(self):
+        os.startfile(str(IT.pasta_de_troca()))
+
+    def programas_instalados(self):
+        linhas = [f"{n}: {'instalado em ' + str(c) if c else 'não encontrado'}\n    {p}" for n, p, c in IT.situacao()]
+        QMessageBox.information(self.janela, "Programas parceiros",
+                                "\n".join(linhas) + f"\n\nPasta de troca: {IT.pasta_de_troca()}")
+
+    def _abridores(self):
+        """Duplo clique, linha de comando e Abrir recentes também passam por aqui."""
+        for ext in (".ifc", *FECHADOS, ".obj", ".stl", ".glb"):
+            self.janela.file_openers[ext] = self.abrir_arquivo
+
+    # ---- ferramentas e caixa de informações ------------------------------
+    def ferramenta(self, tipo):
+        vp = self.janela.viewport
+        vp.set_active_tool(FerramentaBIM(tipo, self.janela, self.parametros[tipo]))
+        vp.setFocus()
+        self.atualizar()
+
+    def _selecao(self):
+        """Os elementos selecionados, se forem todos do mesmo tipo."""
+        achados = [g for g in self.cena.selection if E.dados(g)]
+        return achados if len({E.dados(g)["tipo"] for g in achados}) == 1 else []
+
+    def _duas_linhas(self):
+        """A base rearruma as barras depois de montar a janela; as duas de baixo ficam em linhas próprias."""
+        a, b = self.barra_rapidas, self.barra_auxilios
+        if a.isVisible() and b.isVisible() and a.y() == b.y():
+            self.janela.insertToolBarBreak(a if a.x() > b.x() else b)
+
+    def atualizar(self):
+        self._duas_linhas()
+        if reforma.aplicar(self.cena, self.filtro_reforma):
+            self.janela.viewport.update()
+        ativa = self.janela.viewport.active_tool
+        tipo = ativa.tipo if isinstance(ativa, FerramentaBIM) else None
+        self.selecionados = [] if tipo else self._selecao()
+        self.selecionado = self.selecionados[0] if self.selecionados else None
+        pavs = E.projeto(self.cena)
+        estado = (tipo, tuple(sorted(map(id, self.selecionados))), id(self.cena), self.cena.version, json.dumps(pavs),
+                  len(self.cena.section_planes), tuple(v.name for v in self.cena.saved_views),
+                  tuple((c.name, len(c.frames)) for c in self.cena.compositions))
+        if estado == self._visto:
+            return
+        self._visto = estado
+        self.acao_ver_guias.setChecked(self.cena.display_style.show_guides)
+        for t in MODOS:
+            if t in self.botoes:
+                self.botoes[t].setChecked(t == tipo)
+        self.ultimo_tipo = tipo or self.ultimo_tipo
+        criar = self.ultimo_tipo
+        # a de edição é montada por último: com seleção, self.campos passa a ser o dela
+        self._montar_info(criar, self.parametros[criar] if criar else {},
+                          f"Ferramenta: {E.TIPOS[criar][0]}" if criar
+                          else "Escolha uma ferramenta ou selecione um elemento", False)
+        if self.selecionado is not None:
+            d = E.dados(self.selecionado)
+            n = len(self.selecionados)
+            nome = E.TIPOS[d["tipo"]][0]
+            self._montar_info(d["tipo"], d, f"Editar: {nome}" if n == 1 else f"Editar: {n} × {nome}", True)
+        self.barra_edicao.setVisible(self.selecionado is not None)
+        self._encher_navegador(pavs)
+        self.mapas.encher()
+
+    def _montar_info(self, tipo, valores, titulo, editando):
+        pagina = QWidget(objectName="info")
+        h = QHBoxLayout(pagina)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(QLabel(titulo, objectName="titulo_info"))
+        self.campos, self.iniciais, self.tipo_info = {}, {}, tipo
+        if tipo == "escada":                    # logo no começo, para não sumir na rolagem
+            self._medidas_da_escada(h, valores)
+
+        def botao(rotulo, fn):
+            b = QPushButton(rotulo)
+            b.clicked.connect(lambda _=False, f=fn: QTimer.singleShot(0, f))
+            h.addWidget(b)
+
+        if editando:                       # no começo: no fim da linha ficava fora da tela
+            botao("Aplicar", self.aplicar)
+            self._campos_de_cota(h)
+        if tipo in BARRA:
+            self._barra_estrutural(h, tipo, valores, editando)
+        if tipo in ("telhado", "moldura", "guarda", "cortina", "membrana", "morph", "massa", "subregiao", "divisa", "ambiente") and not editando:
+            metodo = QComboBox()
+            metodo.addItems(METODOS[tipo])
+            metodo.setCurrentText(valores.get("metodo") or METODOS[tipo][0])
+            metodo.currentTextChanged.connect(          # recomeça o desenho com o novo método
+                lambda texto: (self.parametros[tipo].__setitem__("metodo", texto),
+                               QTimer.singleShot(0, lambda: self.ferramenta(tipo))))
+            h.addWidget(QLabel("Método:"))
+            h.addWidget(metodo)
+        for chave, padrao in (list(E.TIPOS[tipo][3].items())[:NA_CAIXA_DE.get(tipo, NA_CAIXA)] if tipo and tipo not in BARRA else ()):
+            if chave == "fechada" and not editando:
+                continue
+            w, ler, sinal = novo_campo(chave, padrao, valores.get(chave, padrao))
+            if not editando:
+                destino = self.parametros[tipo]
+                sinal.connect(lambda _=None, k=chave, f=ler, d=destino: d.__setitem__(k, f()))
+                if chave == "modelo":                   # o modelo traz as medidas dele
+                    sinal.connect(lambda _=None, f=ler: self._medidas_do_modelo(f()))
+                if chave == "material":                 # o material traz o tipo de degrau e de apoio
+                    sinal.connect(lambda _=None, f=ler: self._material_da_escada(f()))
+                if chave == "modelo_guarda":
+                    sinal.connect(lambda _=None, f=ler, t=tipo: self._medidas_da_guarda(t, f()))
+            self.campos[chave], self.iniciais[chave] = ler, ler()
+            if tipo == "telhado" and chave == "inclinacao":
+                geral = sinal
+            if tipo == "telhado" and chave == "forma" and not editando:
+                sinal.connect(lambda _=None: (setattr(self, "_visto", None), QTimer.singleShot(0, self.atualizar)))
+            h.addWidget(QLabel(ROTULOS[chave] + ":"))
+            h.addWidget(w)
+        if tipo == "telhado" and valores.get("forma") == "quatro águas" and (
+                editando and len(valores.get("pontos", ())) == 2
+                or not editando and valores.get("metodo") != "poligonal"):
+            self._aguas_do_telhado_na_barra(h, valores, geral, None if editando else self.parametros[tipo])
+        if tipo in E.VAOS and E.graus_aberta(tipo, valores):
+            self._folha_aberta(h, tipo, valores, editando)
+        if tipo:
+            botoes = [] if tipo in BARRA else [("Todos os parâmetros…", lambda e=editando: self.todos_parametros(e))]
+            if editando:
+                botoes = [*botoes, ("Apagar", self.apagar), ("Copiar para a ferramenta", self.copiar_parametros)]
+            if tipo in ("moldura", "guarda", "escada"):
+                botoes.insert(0, ("Lista de materiais…", self.lista_de_materiais))
+            if tipo in ("guarda", "escada"):
+                botoes.insert(0, ("Guarda-corpo e modelos…", lambda e=editando: self.modelos_de_guarda(e)))
+            if tipo == "telhado":
+                botoes.insert(0, ("Lista de materiais…", self.lista_de_materiais))
+                if editando:
+                    botoes.insert(0, ("Águas…", self.aguas_do_telhado))
+            if tipo == "moldura":
+                if not editando:
+                    botoes.insert(0, ("Em todos os ambientes", lambda: self.moldura_em_todos()))
+                botoes.insert(0, ("Perfil e modelos…", lambda e=editando: self.modelos_de_moldura(e)))
+            botoes.append(("Guardar na biblioteca", lambda t=tipo, e=editando: self.guardar(t, e)))
+            for rotulo, fn in botoes:
+                botao(rotulo, fn)
+        h.addStretch(1)
+        (self.edicao_rolagem if editando else self.criacao_rolagem).setWidget(pagina)
+
+    def _aguas_do_telhado_na_barra(self, h, valores, geral, destino):
+        """Quatro águas: a inclinação de cada uma; só as mexidas (ou já próprias) vão para «inclinacoes»."""
+        proprias = TH.inclinacoes_por_lado(valores.get("inclinacoes"), 4)
+        tocadas, campos = set(proprias), []
+
+        def guardar():
+            if destino is not None:
+                destino["inclinacoes"] = ler()
+        base = float(valores.get("inclinacao") or 30.0)
+        for i, nome in enumerate(("Frente", "Direita", "Fundo", "Esquerda")):
+            sp = QDoubleSpinBox()
+            sp.setRange(1.0, 84.0)
+            sp.setDecimals(1)
+            sp.setSuffix(" °")
+            sp.setValue(proprias.get(i, base))
+            sp.setAccessibleName(f"Inclinação {nome}")
+            sp.valueChanged.connect(lambda _=0, k=i: (tocadas.add(k), guardar()))
+            campos.append(sp)
+            h.addWidget(QLabel(f"{nome}:"))
+            h.addWidget(sp)
+
+        def segue_a_geral(*_):                  # as águas que ninguém mexeu acompanham a inclinação geral
+            novo = self.campos["inclinacao"]()
+            for k, sp in enumerate(campos):
+                if k not in tocadas:
+                    sp.blockSignals(True)
+                    sp.setValue(novo)
+                    sp.blockSignals(False)
+        geral.connect(segue_a_geral)
+
+        def ler():
+            return "; ".join(f"{k + 1}={campos[k].value():g}" for k in sorted(tocadas))
+        self.campos["inclinacoes"], self.iniciais["inclinacoes"] = ler, ler()
+
+    def _folha_aberta(self, h, tipo, valores, editando):
+        """Porta ou janela fechada ou aberta no modelo; o ângulo exato fica em «Todos os parâmetros»."""
+        graus = float(valores.get("graus", 0.0))
+        folha = QComboBox()
+        folha.addItems(("fechada", "aberta"))
+        folha.setCurrentIndex(1 if graus > 0 else 0)
+        folha.setAccessibleName("Folha")
+
+        def ler():                          # já aberta num ângulo próprio: esse ângulo fica
+            return (graus or E.graus_aberta(tipo, valores)) if folha.currentIndex() else 0.0
+
+        if editando:
+            self.campos["graus"], self.iniciais["graus"] = ler, ler()
+        else:
+            folha.currentIndexChanged.connect(lambda _=0: self.parametros[tipo].__setitem__("graus", ler()))
+        h.addWidget(QLabel("Folha:"))
+        h.addWidget(folha)
+
+    # ---- rodapés e rodatetos ----------------------------------------------
+    def modelos_de_moldura(self, editando=None):
+        """A janela dos modelos; com um rodapé selecionado, mostra o perfil dele."""
+        if editando is None:
+            editando = bool(self.selecionado is not None and E.dados(self.selecionado)["tipo"] == "moldura")
+        elemento = E.dados(self.selecionado) if editando and self.selecionado is not None else None
+        dialogo = DialogoMolduras(self.janela, self, elemento, self.parametros["moldura"].get("modelo"))
+        dialogo.setAttribute(Qt.WA_DeleteOnClose)
+        dialogo.open()
+        return dialogo
+
+    def _medidas_do_modelo(self, nome):
+        achado = M.modelos().get(nome)
+        if achado:
+            saliencia, altura = M.medidas(achado[1])
+            self.parametros["moldura"].update(modelo=nome, altura_perfil=altura / 1000, saliencia=saliencia / 1000)
+            self._visto = None
+            QTimer.singleShot(0, self.atualizar)
+
+    def modelos_mudaram(self):
+        self._visto = None
+        QTimer.singleShot(0, self.atualizar)
+
+    def usar_modelo(self, nome, metodo):
+        self._medidas_do_modelo(nome)
+        self.parametros["moldura"]["metodo"] = metodo
+        self.cena.selection.clear()
+        self.ferramenta("moldura")
+
+    def moldura_em_todos(self, nome=None):
+        """Um rodapé (ou rodateto) em cada ambiente do pavimento ativo."""
+        if nome:
+            self._medidas_do_modelo(nome)
+        extra = {k: v for k, v in self.parametros["moldura"].items()
+                 if v not in (None, "") and k not in ("metodo", "fechada", "face")}
+        try:
+            feitos = E.molduras_nos_ambientes(self.cena, self.historia, **extra)
+        except ValueError as erro:
+            self._avisar(str(erro))
+            return False
+        self.janela.viewport.update()
+        self.janela.viewport.flash_status(
+            f"{len(feitos)} ambiente(s) receberam" if feitos else "Os ambientes já têm um igual", 5000)
+        return True
+
+    def aplicar_modelo_na_selecao(self, nome):
+        self.selecionados = [g for g in self._selecao() if E.dados(g)["tipo"] == "moldura"]
+        self._editar_selecionados({"modelo": nome})
+
+    # ---- escadas, guarda-corpos e corrimãos ---------------------------------
+    def _medidas_da_escada(self, h, valores):
+        """O que resulta dos parâmetros: quantos degraus, espelho e a regra 2e+p."""
+        d = {**valores, "altura": valores.get("altura") or E.pavimento(self.cena)["altura"]}
+        try:
+            texto = escadas.resumo(d)
+        except (ValueError, KeyError, ZeroDivisionError):
+            return
+        h.addWidget(QLabel(texto))
+
+    def _material_da_escada(self, material):
+        self.parametros["escada"].update(escadas.PRESETS.get(material, {}), material=material)
+        self.modelos_mudaram()
+
+    def modelos_de_guarda(self, editando=None):
+        """A janela dos modelos; com guarda-corpo ou escada selecionados, mostra o aplicado."""
+        selecionado = self.selecionado is not None and E.dados(self.selecionado)["tipo"] in ("guarda", "escada")
+        elemento = E.dados(self.selecionado) if selecionado and editando is not False else None
+        dialogo = DialogoGuardas(self.janela, self, elemento, self.parametros["guarda"].get("modelo_guarda"))
+        dialogo.setAttribute(Qt.WA_DeleteOnClose)
+        dialogo.open()
+        return dialogo
+
+    def _medidas_da_guarda(self, tipo, nome):
+        modelo = guarda.modelos().get(nome)
+        if not modelo:
+            return
+        if tipo == "guarda":
+            self.parametros["guarda"].update({k: v for k, v in modelo.items() if k != "perfil_corrimao"})
+        else:
+            self.parametros["escada"]["altura_guarda"] = modelo["altura_guarda"]
+        self.parametros[tipo]["modelo_guarda"] = nome
+        self.modelos_mudaram()
+
+    def usar_guarda(self, nome, metodo):
+        self._medidas_da_guarda("guarda", nome)
+        self.parametros["guarda"]["metodo"] = metodo
+        self.cena.selection.clear()
+        self.ferramenta("guarda")
+
+    def usar_guarda_na_escada(self, nome):
+        """A próxima escada já sai com este modelo."""
+        self._medidas_da_guarda("escada", nome)
+        if self.parametros["escada"].get("guarda_corpo", "nenhum") == "nenhum":
+            self.parametros["escada"]["guarda_corpo"] = "ambos"
+        self.cena.selection.clear()
+        self.ferramenta("escada")
+
+    def aplicar_guarda_na_selecao(self, nome):
+        self.selecionados = [g for g in self._selecao() if E.dados(g)["tipo"] in ("guarda", "escada")]
+
+        def mudanca(g):
+            d = E.dados(g)
+            novo = {"modelo_guarda": nome}
+            if d["tipo"] == "escada" and d.get("guarda_corpo", "nenhum") == "nenhum":
+                novo["guarda_corpo"] = "ambos"
+            return novo
+        self._editar_selecionados(mudanca)
+
+    def _barra_estrutural(self, h, tipo, valores, editando):
+        """Definição padrão, camada, método de geometria, referência e estrutura, como no ArchiCAD."""
+        destino = None if editando else self.parametros[tipo]
+
+        def botao(rotulo, fn):
+            b = QPushButton(rotulo)
+            b.clicked.connect(lambda _=False: QTimer.singleShot(0, fn))
+            h.addWidget(b)
+
+        def juntar(chave, rotulo, widget, ler, sinal, refaz=False):
+            def guardar(*_):
+                destino[chave] = ler()
+                if refaz:                          # a escolha muda quais campos aparecem
+                    self._visto = None
+                    QTimer.singleShot(0, self.atualizar)
+            if destino is not None:
+                sinal.connect(guardar)
+            if chave != "metodo":
+                self.campos[chave], self.iniciais[chave] = ler, ler()
+            h.addWidget(QLabel(rotulo + ":"))
+            h.addWidget(widget)
+
+        botao("Definição padrão…" if not editando else "Definições…", lambda: self.todos_parametros(editando))
+        camadas = QComboBox()
+        camadas.setEditable(True)
+        camadas.setMinimumWidth(110)
+        camadas.addItems([SEM_CAMADA] + [c.name for c in self.cena.layers])
+        camadas.setCurrentText(self.selecionado.layer if editando else valores.get("camada") or SEM_CAMADA)
+        juntar("camada", "Camada", camadas,
+               lambda: "" if camadas.currentText() == SEM_CAMADA else camadas.currentText().strip(),
+               camadas.currentTextChanged)
+        if not editando:
+            metodo = QComboBox()
+            metodo.addItems(METODOS[tipo])
+            metodo.setCurrentText(valores.get("metodo") or METODOS[tipo][0])
+            juntar("metodo", "Método", metodo, metodo.currentText, metodo.currentTextChanged)
+            metodo.currentTextChanged.connect(          # recomeça o desenho com o novo método
+                lambda *_: QTimer.singleShot(0, lambda: self.ferramenta(tipo)))
+        if tipo == "pilar":
+            botao("Planta e corte…", self.planta_e_corte)
+
+        estrutura = valores.get("estrutura", "básica")
+        if tipo == "viga" and estrutura != "composta":
+            estrutura = "básica" if valores.get("secao", "retangular") in SECOES_BASICAS else "perfil complexo"
+        for chave in BARRA[tipo]:
+            padrao = E.TIPOS[tipo][3][chave]
+            valor = estrutura if chave == "estrutura" else valores.get(chave, padrao)
+            if not editando and (
+                    chave == "composicao" and estrutura != "composta"
+                    or chave == "perfil" and estrutura != "perfil complexo"
+                    or chave == "espessura" and estrutura == "composta"
+                    or chave == "secao" and tipo == "viga" and estrutura == "composta"
+                    or chave == "altura_pico" and valores.get("forma_topo", "reto") == "reto"):
+                continue
+            w, ler, sinal = novo_campo(chave, padrao, valor, tipo)
+            if tipo == "viga" and chave == "estrutura" and destino is not None:
+                # na viga, básica ou perfil complexo é a escolha da seção
+                sinal.connect(lambda *_, f=ler: self._secao_da_viga(destino, f()))
+            juntar(chave, ROTULOS[chave], w, ler, sinal, refaz=chave in ("estrutura", "forma_topo"))
+
+    @staticmethod
+    def _secao_da_viga(destino, estrutura):
+        secao = destino.get("secao", "retangular")
+        if estrutura == "básica" and secao not in SECOES_BASICAS:
+            destino["secao"] = "retangular"
+        elif estrutura == "perfil complexo" and secao in SECOES_BASICAS:
+            destino["secao"] = "perfil I"
+
+    def planta_e_corte(self):
+        """Altura do plano de corte da planta, medida a partir do piso do pavimento."""
+        altura, ok = QInputDialog.getDouble(self.janela, "Planta e corte", "Plano de corte da planta (m acima do piso):",
+                                            E.corte_da_planta(self.cena), 0.05, 50, 2)
+        if ok:
+            E.definir_corte_da_planta(self.cena, self.historia, altura)
+            self.planta()
+
+    def _avisar(self, texto):
+        self.janela.viewport.flash_status(texto, 6000)
+        QMessageBox.warning(self.janela, "ArchBIM", texto)
+
+    def aplicar(self):
+        # só o que foi mexido: com vários selecionados, o resto de cada um fica como estava
+        mudancas = {k: f() for k, f in self.campos.items() if f() != self.iniciais[k] and f() is not None}
+        if self.tipo_info == "viga" and mudancas.get("estrutura") in ("básica", "perfil complexo"):
+            atual = {"secao": mudancas.get("secao", E.dados(self.selecionado)["secao"])}
+            self._secao_da_viga(atual, mudancas["estrutura"])
+            mudancas.update(atual)
+        pedidos = {q: w.value() for q, (w, inicial) in self.campos_cota.items() if abs(w.value() - inicial) > 5e-4}
+        ref = self.ref_cota
+        self._editar_selecionados(mudancas)
+        for qual, valor in pedidos.items():               # a base antes do topo
+            self._editar_selecionados(lambda g, q=qual, v=valor: cotas.mudanca(
+                g, q, v + (cotas.piso(self.cena, g) if ref == "pavimento" else 0.0)))
+
+    def _campos_de_cota(self, h):
+        """Base e topo do elemento, ao zero do projeto ou ao piso do pavimento."""
+        g = self.selecionados[0]
+        chao = cotas.piso(self.cena, g) if self.ref_cota == "pavimento" else 0.0
+        self.campos_cota = {}
+        for qual, valor in zip(("base", "topo"), cotas.cotas(g)):
+            w = QDoubleSpinBox(objectName="cota_" + qual)
+            w.setRange(-1000.0, 1000.0)
+            w.setDecimals(3)
+            w.setSingleStep(0.05)
+            w.setValue(valor - chao)
+            self.campos_cota[qual] = (w, w.value())
+            h.addWidget(QLabel("Base (cota):" if qual == "base" else "Topo (cota):"))
+            h.addWidget(w)
+        ref = QComboBox(objectName="cota_ref")
+        ref.addItem("ao zero", "zero")
+        ref.addItem("ao pavimento", "pavimento")
+        ref.setCurrentIndex(ref.findData(self.ref_cota))
+        ref.currentIndexChanged.connect(lambda _=0, c=ref: self._trocar_ref(c.currentData()))
+        h.addWidget(ref)
+
+    def _trocar_ref(self, ref):
+        self.ref_cota, self._visto = ref, None
+        QTimer.singleShot(0, self.atualizar)
+
+    def mudar_cota(self, grupo, qual, valor):
+        """Usado pelo clique e pelo arraste das cotas na vista."""
+        self.selecionados = [grupo]
+        self._editar_selecionados(lambda g: cotas.mudanca(g, qual, valor))
+
+    def menu_do_botao_direito(self, menu):
+        """Abrir e fechar a folha das portas e janelas selecionadas, no alto do menu."""
+        vaos = [(g, d) for g in self.cena.selection for d in (E.dados(g),)
+                if d and d["tipo"] in E.VAOS and E.graus_aberta(d["tipo"], d)]
+        if not vaos:
+            return
+        tipos = {d["tipo"] for _, d in vaos}
+        nome = E.TIPOS[tipos.pop()][0].lower() if len(vaos) == 1 else f"{len(vaos)} folhas"
+        antes = menu.actions()[0] if menu.actions() else None
+        for rotulo, abrir in (("Abrir", True), ("Fechar", False)):
+            alvos = [g for g, d in vaos if (d.get("graus", 0.0) > 0) != abrir]
+            if not alvos:
+                continue
+            acao = QAction(f"{rotulo} {nome}", menu)
+            acao.triggered.connect(
+                lambda _=False, a=alvos, x=abrir: QTimer.singleShot(0, lambda: self.abrir_folhas(a, x)))
+            menu.insertAction(antes, acao)
+        menu.insertSeparator(antes)
+
+    def abrir_folhas(self, grupos, abrir):
+        def mudanca(g):
+            d = E.dados(g)
+            return {"graus": E.graus_aberta(d["tipo"], d) if abrir else 0.0}
+        self.selecionados = grupos
+        self._editar_selecionados(mudanca)
+
+    def abrir_matriz(self):
+        """Matriz linear, polar, radial ou por traçado; sobre uma matriz já feita, refaz com os novos valores."""
+        selecao = [g for g in self.cena.selection if (E.dados(g) if hasattr(g, "ext") else None)]
+        linhas = [e for e in self.cena.selection if hasattr(e, "v0")]
+        if not selecao:
+            self._avisar("Selecione os elementos a copiar (e, para seguir um traçado, também as linhas dele).")
+            return
+        achado = MZ.da_selecao(self.cena, selecao)
+        antes = {**MZ.PADRAO, **(achado[0]["parametros"] if achado else {"modo": "traçado" if linhas else "polar"})}
+        if linhas:
+            antes["modo"] = "traçado"
+        modos = [antes["modo"], *(m for m in MZ.MODOS if m != antes["modo"])]
+        campos = [("modo", "Tipo de matriz", modos),
+                  ("copias", "Número de cópias (por raio, na radial)", int(antes["copias"])),
+                  ("distancia", "Distância entre as cópias (m; 0 = distribuir)", float(antes["distancia"])),
+                  ("angulo", "Ângulo entre cópias ou raios (°; 0 = a volta toda)", float(antes["angulo"])),
+                  ("raios", "Raios (matriz radial)", int(antes["raios"])),
+                  ("girar", "Cópias giradas (desligado: ficam retas)", bool(antes["girar"])),
+                  ("giro", "Rotação a mais em cada cópia (°)", float(antes["giro"])),
+                  ("dx", "Deslocar cada cópia em X (m)", float(antes["dx"])),
+                  ("dy", "Deslocar cada cópia em Y (m)", float(antes["dy"])),
+                  ("dz", "Deslocar cada cópia em Z (m)", float(antes["dz"]))]
+        if achado:
+            campos.insert(0, ("acao", "A seleção já é uma matriz",
+                              ["editar a matriz (refaz as cópias)", "criar outra matriz"]))
+        p = self._perguntar("Matriz", campos)
+        if p is None:
+            return
+        editar = p.pop("acao", "").startswith("editar")
+        receita, originais, copias = achado if editar else (None, selecao, [])
+        if linhas:
+            try:
+                caminho = MZ.caminho_das_linhas(linhas)
+            except ValueError as erro:
+                self._avisar(str(erro))
+                return
+        else:
+            caminho = [QVector3D(*q) for q in receita["caminho"]] if receita and receita["caminho"] else None
+
+        def fazer(centro=None):
+            try:
+                novos = MZ.criar(self.cena, self.historia, originais, p, centro, caminho, apagar=copias)
+            except ValueError as erro:
+                self._avisar(str(erro))
+                return
+            self.cena.selection.clear()
+            for g in novos:
+                self.cena.selection.add(g)
+            self.cena.version += 1
+            self._visto = None
+            self.atualizar()
+            self.janela.viewport.flash_status(f"{len(novos)} cópias criadas", 6000)
+            self.janela.viewport.update()
+
+        if p["modo"] in ("linear", "traçado"):
+            fazer()
+        elif receita and receita["centro"]:
+            fazer(QVector3D(*receita["centro"], 0))
+        else:
+            self.janela.viewport.set_active_tool(CentroDaMatriz(fazer))
+            self.janela.viewport.flash_status("Matriz: clique o centro", 10000)
+            self.janela.viewport.setFocus()
+
+    def levantar_paredes(self, paredes, dz):
+        """Soma ``dz`` à altura de cada parede (Empurrar/Puxar); devolve os erros."""
+        novas, erros = [], []
+        for g in paredes:
+            g = E.atual(self.cena, g) or g
+            try:
+                novas.append(E.editar(self.cena, self.historia, g, altura=round(E.dados(g)["altura"] + dz, 3)))
+            except ValueError as erro:
+                erros.append(f"{g.name}: {erro}")
+        self.cena.selection.clear()
+        for g in novas:
+            self.cena.selection.add(g)
+        self.cena.version += 1
+        self._visto = None
+        self.atualizar()
+        return erros
+
+    def _editar_selecionados(self, mudancas):
+        """``mudancas``: o mesmo para todos, ou uma função que diz o de cada grupo."""
+        if not (self.selecionados and mudancas):
+            return
+        novos, erros = [], []
+        for g in list(self.selecionados):
+            g = E.atual(self.cena, g) or g
+            try:
+                novos.append(E.editar(self.cena, self.historia, g,
+                                      **(mudancas(g) if callable(mudancas) else mudancas)))
+            except ValueError as erro:
+                novos.append(g)
+                erros.append(f"{g.name}: {erro}")
+        self.cena.selection.clear()
+        for g in novos:
+            self.cena.selection.add(g)
+        self.cena.version += 1
+        self.janela.viewport.update()
+        self._visto = None
+        self.atualizar()
+        if erros:
+            self._avisar("Não foi possível aplicar:\n" + "\n".join(erros[:8]))
+
+    def todos_parametros(self, editando=None):
+        """A janela com a lista inteira; sem dizer qual barra pediu, vale a seleção, se houver."""
+        if editando is None:
+            editando = self.selecionado is not None
+        tipo = getattr(self, "tipo_info", None) if editando else self.ultimo_tipo
+        if tipo is None:
+            self.janela.viewport.flash_status("Escolha uma ferramenta ou selecione um elemento", 4000)
+            return None
+        if editando:
+            d = E.dados(self.selecionado)
+            valores = d
+            extras = extras_de(d) if len(self.selecionados) == 1 else {}
+        else:
+            valores, extras = self.parametros[tipo], None
+        dialogo = DialogoParametros(self.janela, tipo, valores, f"Parâmetros - {E.TIPOS[tipo][0]}", extras)
+
+        def aceitar():
+            mudancas = dialogo.mudancas()
+            if editando:
+                QTimer.singleShot(0, lambda: self._editar_selecionados(mudancas))
+            else:
+                self.parametros[tipo].update(mudancas)
+                self._visto = None
+                QTimer.singleShot(0, self.atualizar)
+
+        dialogo.accepted.connect(aceitar)
+        dialogo.setAttribute(Qt.WA_DeleteOnClose)
+        dialogo.open()
+        return dialogo
+
+    def conta_gotas(self):
+        """Com um elemento selecionado captura dele; sem seleção, espera o clique."""
+        if self.selecionado is not None:
+            self.capturar_parametros(self.selecionado)
+        else:
+            self.janela.viewport.set_active_tool(parametros.FerramentaParametros(self, False))
+            self._visto = None
+            self.atualizar()
+
+    def seringa(self):
+        if self.selecionados and self.capturado:
+            self.aplicar_parametros(list(self.selecionados))
+        else:
+            self.janela.viewport.set_active_tool(parametros.FerramentaParametros(self, True))
+            self._visto = None
+            self.atualizar()
+
+    def aplicar_parametros(self, grupos):
+        """A seringa: as definições da ferramenta capturada vão para elementos do mesmo tipo."""
+        vp = self.janela.viewport
+        if self.capturado is None:
+            vp.flash_status("Capture primeiro: Alt+clique no elemento de origem", 6000)
+            return 0
+        feitos, outros, erros = 0, 0, []
+        for g in grupos:
+            g = E.atual(self.cena, g) or g
+            if E.dados(g)["tipo"] != self.capturado:
+                outros += 1
+                continue
+            muda = parametros.mudancas(self.parametros[self.capturado], g)
+            if not muda:
+                continue
+            escolhido = g in self.cena.selection
+            try:
+                novo = E.editar(self.cena, self.historia, g, **muda)
+            except ValueError as erro:
+                erros.append(f"{g.name}: {erro}")
+                continue
+            self.cena.selection.discard(g)
+            if escolhido:
+                self.cena.selection.add(novo)
+            feitos += 1
+        self.cena.version += 1
+        self._visto = None
+        self.atualizar()
+        vp.update()
+        nome = E.TIPOS[self.capturado][0]
+        vp.flash_status(f"Parâmetros aplicados a {feitos} elemento(s)" if feitos or not outros
+                        else f"Os parâmetros capturados são de {nome}: clique num igual", 5000)
+        if erros:
+            self._avisar("Não foi possível aplicar:\n" + "\n".join(erros[:8]))
+        return feitos
+
+    def copiar_parametros(self):
+        if self.selecionado is not None:
+            self.capturar_parametros(self.selecionado)
+
+    def capturar_parametros(self, grupo):
+        """Conta-gotas do ArchiCAD: a ferramenta passa a desenhar igual ao elemento."""
+        d = E.dados(grupo)
+        self.capturado = d["tipo"]
+        tipo = d["tipo"]
+        self.parametros[tipo].clear()
+        self.parametros[tipo].update({k: d.get(k, v) for k, v in parametros_de(tipo).items() if k != "fechada"})
+        self.cena.selection.clear()
+        self._visto = None
+        self.ferramenta(tipo)
+
+    def apagar(self):
+        escolhidos = self._selecao()
+        if not escolhidos:
+            self.janela.viewport.flash_status("Selecione um elemento do ArchBIM", 4000)
+            return
+        for g in escolhidos:
+            g = E.atual(self.cena, g)               # a parede apagada já pode ter levado o vão
+            if g is not None:
+                E.apagar(self.cena, self.historia, g)
+        self.cena.selection.clear()
+        self.janela.viewport.update()
+        self.atualizar()
+
+    # ---- modificar (matriz, espelhar, alinhar, aparar, dividir) -------------------------
+    def _perguntar(self, titulo, campos):
+        """Diálogo de formulário: campos = [(chave, rótulo, padrão ou lista de opções)]; None se cancelar."""
+        dialogo = QDialog(self.janela)
+        dialogo.setWindowTitle(titulo)
+        forma = QFormLayout(dialogo)
+        entradas = []
+        for chave, rotulo, padrao in campos:
+            if isinstance(padrao, str):
+                w = QLineEdit(padrao)
+                leitura = w.text
+            elif isinstance(padrao, (list, tuple)):
+                w = QComboBox()
+                w.addItems(list(padrao))
+                leitura = w.currentText
+            elif isinstance(padrao, bool):
+                w = QCheckBox()
+                w.setChecked(padrao)
+                leitura = w.isChecked
+            elif isinstance(padrao, int):
+                w = QSpinBox()
+                w.setRange(-100000, 100000)
+                w.setValue(padrao)
+                leitura = w.value
+            else:
+                w = QDoubleSpinBox()
+                w.setRange(-1e6, 1e6)
+                w.setDecimals(3)
+                w.setValue(padrao)
+                leitura = w.value
+            forma.addRow(rotulo, w)
+            entradas.append((chave, leitura))
+        botoes = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        botoes.accepted.connect(dialogo.accept)
+        botoes.rejected.connect(dialogo.reject)
+        forma.addRow(botoes)
+        if not dialogo.exec():
+            return None
+        return {chave: leitura() for chave, leitura in entradas}
+
+    def _centro_da_selecao(self, grupos):
+        caixas = [MD._caixa_do_mundo(g) for g in grupos]
+        return ((min(c[0][0] for c in caixas) + max(c[0][1] for c in caixas)) / 2,
+                (min(c[1][0] for c in caixas) + max(c[1][1] for c in caixas)) / 2)
+
+    # ---- preferências do projeto e ambiente de trabalho -------------------------------------
+    def preferencias_do_projeto(self):
+        prefs = AM.ler(self.cena)
+        dialogo = QDialog(self.janela)
+        dialogo.setWindowTitle("Preferências do projeto")
+        dialogo.resize(520, 460)
+        abas = QTabWidget()
+        info = QWidget()
+        f1 = QFormLayout(info)
+        campos = {}
+        for chave, rotulo in (("nome", "Projeto"), ("cliente", "Cliente"), ("endereco", "Endereço"), ("autor", "Autor"),
+                              ("numero", "Número do projeto"), ("revisao", "Revisão")):
+            campos[chave] = QLineEdit(prefs["info"][chave])
+            f1.addRow(rotulo, campos[chave])
+        abas.addTab(info, "Informações")
+        un = QWidget()
+        f2 = QFormLayout(un)
+        combo = QComboBox()
+        for codigo, nome in regua.NOMES.items():
+            combo.addItem(nome, codigo)
+        combo.setCurrentIndex(max(0, combo.findData(prefs["unidades"]["comprimento"])))
+        casas = QSpinBox()
+        casas.setRange(0, 4)
+        casas.setValue(prefs["unidades"]["casas"])
+        casas_a = QSpinBox()
+        casas_a.setRange(0, 3)
+        casas_a.setValue(prefs["unidades"]["angulo_casas"])
+        f2.addRow("Unidade de comprimento (régua e cotas)", combo)
+        f2.addRow("Casas decimais do comprimento", casas)
+        f2.addRow("Casas decimais dos ângulos", casas_a)
+        abas.addTab(un, "Unidades")
+        ref = QWidget()
+        f3 = QFormLayout(ref)
+        zero = QDoubleSpinBox()
+        zero.setRange(-1e5, 1e5)
+        zero.setDecimals(3)
+        zero.setValue(prefs["referencia"]["cota_zero"])
+        norte = QDoubleSpinBox()
+        norte.setRange(-360, 360)
+        norte.setValue(prefs["referencia"]["norte"])
+        f3.addRow("Cota do zero do projeto (m)", zero)
+        f3.addRow("Norte do projeto (° da direção +Y)", norte)
+        abas.addTab(ref, "Referência")
+        padroes = QPlainTextEdit(AM.padroes_em_texto(prefs["padroes"]))
+        padroes.setPlaceholderText("uma por linha:  parede.espessura = 0.15\nporta.largura = 0.9")
+        abas.addTab(padroes, "Padrões dos elementos")
+        botoes = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        botoes.accepted.connect(dialogo.accept)
+        botoes.rejected.connect(dialogo.reject)
+        v = QVBoxLayout(dialogo)
+        v.addWidget(abas)
+        v.addWidget(botoes)
+        if not dialogo.exec():
+            return
+        try:
+            novas = {"info": {k: w.text() for k, w in campos.items()},
+                     "unidades": {"comprimento": combo.currentData(), "casas": casas.value(), "angulo_casas": casas_a.value()},
+                     "referencia": {"cota_zero": zero.value(), "norte": norte.value()},
+                     "padroes": AM.padroes_de_texto(padroes.toPlainText())}
+            AM.gravar(self.cena, self.historia, novas)
+        except ValueError as erro:
+            self._avisar(str(erro))
+            return
+        self.aplicar_preferencias()
+
+    def aplicar_preferencias(self):
+        """Faz valer as preferências gravadas: régua, padrões das ferramentas e cotas."""
+        prefs = AM.ler(self.cena)
+        self.regua.definir(unidade=prefs["unidades"]["comprimento"])
+        AM.aplicar_padroes(self.parametros, prefs)
+        self.janela.viewport.update()
+        self.atualizar()
+
+    def _pasta_ambientes(self):
+        return user_log_dir() / "ambientes"
+
+    def aplicar_ambiente(self, nome):
+        perfil = AM.carregar_perfil(self._pasta_ambientes(), nome)
+        unidade, snaps = AM.aplicar_perfil(perfil, self.parametros)
+        if unidade:
+            self.regua.definir(unidade=unidade)
+        if snaps is not None:
+            set_disabled_snap_toggles(snaps)
+        AM.aplicar_padroes(self.parametros, AM.ler(self.cena))        # o projeto manda sobre o ambiente
+        QSettings().setValue("archbim/ambiente", nome)
+        self.janela.viewport.update()
+        self.atualizar()
+
+    def salvar_ambiente(self, nome):
+        perfil = AM.perfil_do_usuario(self.parametros, self.regua.unidade, disabled_snap_toggles())
+        AM.salvar_perfil(self._pasta_ambientes(), nome, perfil)
+        QSettings().setValue("archbim/ambiente", nome)
+
+    def ambiente_de_trabalho(self):
+        pasta = self._pasta_ambientes()
+        dialogo = QDialog(self.janela)
+        dialogo.setWindowTitle("Ambiente de trabalho")
+        dialogo.resize(420, 380)
+        lista = QListWidget()
+        atual = str(QSettings().value("archbim/ambiente", "Padrão"))
+
+        def recarregar():
+            lista.clear()
+            for n in AM.listar_perfis(pasta):
+                lista.addItem(n + ("   (em uso)" if n == atual else ""))
+
+        def nome_escolhido():
+            item = lista.currentItem()
+            return item.text().replace("   (em uso)", "") if item else None
+
+        def executar(fn, *args):
+            try:
+                fn(*args)
+            except (ValueError, OSError) as erro:
+                self._avisar(str(erro))
+                return False
+            return True
+
+        def carregar():
+            nonlocal atual
+            n = nome_escolhido()
+            if n and executar(self.aplicar_ambiente, n):
+                atual = n
+                recarregar()
+
+        def salvar():
+            nonlocal atual
+            n, ok = QInputDialog.getText(dialogo, "Salvar ambiente", "Nome do ambiente:", text=nome_escolhido() or "")
+            if ok and n.strip() and executar(self.salvar_ambiente, n.strip()):
+                atual = n.strip()
+                recarregar()
+
+        def excluir():
+            n = nome_escolhido()
+            if n and executar(AM.excluir_perfil, pasta, n):
+                recarregar()
+
+        def exportar():
+            n = nome_escolhido()
+            if not n:
+                return
+            arq, _ = QFileDialog.getSaveFileName(dialogo, "Exportar ambiente", f"{n}.json", "Ambiente (*.json)")
+            if arq:
+                executar(lambda: Path(arq).write_text(json.dumps(AM.carregar_perfil(pasta, n), ensure_ascii=False, indent=1),
+                                                      encoding="utf-8"))
+
+        def importar():
+            arq, _ = QFileDialog.getOpenFileName(dialogo, "Importar ambiente", "", "Ambiente (*.json)")
+            if not arq:
+                return
+
+            def ler():
+                perfil = AM.validar_perfil(json.loads(Path(arq).read_text(encoding="utf-8")))
+                AM.salvar_perfil(pasta, Path(arq).stem, perfil)
+            if executar(ler):
+                recarregar()
+
+        def padrao():
+            nonlocal atual
+            if executar(self.aplicar_ambiente, "Padrão"):
+                atual = "Padrão"
+                recarregar()
+
+        v = QVBoxLayout(dialogo)
+        v.addWidget(QLabel("O ambiente guarda os parâmetros das ferramentas, a unidade da régua e os snaps do usuário."))
+        v.addWidget(lista)
+        linha = QHBoxLayout()
+        for rotulo, fn in (("Carregar", carregar), ("Salvar atual como…", salvar), ("Excluir", excluir),
+                           ("Importar…", importar), ("Exportar…", exportar), ("Restaurar padrão", padrao)):
+            b = QPushButton(rotulo)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            linha.addWidget(b)
+        v.addLayout(linha)
+        fechar = QDialogButtonBox(QDialogButtonBox.Close)
+        fechar.rejected.connect(dialogo.reject)
+        fechar.accepted.connect(dialogo.accept)
+        v.addWidget(fechar)
+        recarregar()
+        dialogo.exec()
+
+    def editar_trelica(self):
+        """«Edit Truss»: tabela das barras (remover) e dos nós (deslocar) da treliça selecionada."""
+        alvo = [g for g in self.cena.selection if (E.dados(g) or {}).get("tipo") == "trelica"]
+        if len(alvo) != 1:
+            self.janela.viewport.flash_status("Selecione uma treliça", 4000)
+            return
+        grupo = alvo[0]
+        try:
+            barras, nos = E.N.TR.tabelas(E.dados(grupo))
+        except ValueError as erro:
+            self._avisar(str(erro))
+            return
+        dialogo = QDialog(self.janela)
+        dialogo.setWindowTitle("Editar treliça")
+        dialogo.resize(560, 520)
+        abas = QTabWidget()
+        tb = QTableWidget(len(barras), 4)
+        tb.setHorizontalHeaderLabels(["Barra", "Papel", "Comprimento (m)", "Remover"])
+        for r, (k, papel, comp, fora) in enumerate(barras):
+            for c, texto in enumerate((str(k), papel, f"{comp:.3f}")):
+                item = QTableWidgetItem(texto)
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                tb.setItem(r, c, item)
+            caixa = QTableWidgetItem()
+            caixa.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            caixa.setCheckState(Qt.Checked if fora else Qt.Unchecked)
+            tb.setItem(r, 3, caixa)
+        tn = QTableWidget(len(nos), 5)
+        tn.setHorizontalHeaderLabels(["Nó", "x base", "z base", "Deslocar ds (m)", "Deslocar dz (m)"])
+        for r, (k, x, z, ds, dz) in enumerate(nos):
+            for c, texto in enumerate((str(k), f"{x:.3f}", f"{z:.3f}")):
+                item = QTableWidgetItem(texto)
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                tn.setItem(r, c, item)
+            tn.setItem(r, 3, QTableWidgetItem(f"{ds:g}"))
+            tn.setItem(r, 4, QTableWidgetItem(f"{dz:g}"))
+        abas.addTab(tb, "Barras")
+        abas.addTab(tn, "Nós")
+        botoes = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        botoes.accepted.connect(dialogo.accept)
+        botoes.rejected.connect(dialogo.reject)
+        caixa_v = QVBoxLayout(dialogo)
+        caixa_v.addWidget(QLabel("Marque as barras a remover e digite os deslocamentos dos nós."))
+        caixa_v.addWidget(abas)
+        caixa_v.addWidget(botoes)
+        if not dialogo.exec():
+            return
+        try:
+            removidas = [int(tb.item(r, 0).text()) for r in range(tb.rowCount()) if tb.item(r, 3).checkState() == Qt.Checked]
+            desloc = {}
+            for r in range(tn.rowCount()):
+                desloc[int(tn.item(r, 0).text())] = (float((tn.item(r, 3).text() or "0").replace(",", ".")),
+                                                     float((tn.item(r, 4).text() or "0").replace(",", ".")))
+            rem, nos_t = E.N.TR.textos(removidas, desloc)
+            novo = E.editar(self.cena, self.historia, grupo, removidos_texto=rem, nos_texto=nos_t)
+        except ValueError as erro:
+            self._avisar(str(erro))
+            return
+        self.cena.selection.clear()
+        self.cena.selection.add(novo)
+        self.janela.viewport.update()
+        self.atualizar()
+
+    def modificar(self, qual):
+        if qual == "matriz":
+            return self.abrir_matriz()
+        grupos = [g for g in self.cena.selection if E.dados(g)]
+        if not grupos:
+            self.janela.viewport.flash_status("Selecione os elementos do ArchBIM antes", 4000)
+            return
+        try:
+            cx, cy = self._centro_da_selecao(grupos)
+            if qual == "espelhar":
+                r = self._perguntar("Espelhar", [("eixo", "Eixo (reta pelo centro da seleção)", ["vertical", "horizontal", "ângulo"]),
+                                                 ("ang", "Ângulo do eixo (°), se «ângulo»", 45.0),
+                                                 ("x", "Passa por X", round(cx, 3)), ("y", "Passa por Y", round(cy, 3)),
+                                                 ("copiar", "Manter o original", True)])
+                if r is None:
+                    return
+                a = {"vertical": 90.0, "horizontal": 0.0}.get(r["eixo"], r["ang"])
+                p2 = (r["x"] + math.cos(math.radians(a)), r["y"] + math.sin(math.radians(a)))
+                MD.espelhar(self.cena, self.historia, grupos, (r["x"], r["y"]), p2, r["copiar"])
+            elif qual == "alinhar":
+                r = self._perguntar("Alinhar", [("lado", "Alinhar pela", list(MD.LADOS))])
+                if r is None:
+                    return
+                MD.alinhar(self.cena, self.historia, grupos, r["lado"])
+            elif qual == "aparar":
+                if len(grupos) != 2:
+                    raise ValueError("selecione exatamente duas paredes (ou vigas)")
+                MD.aparar_para_canto(self.cena, self.historia, *grupos)
+            elif qual == "dividir":
+                if len(grupos) != 1:
+                    raise ValueError("selecione uma parede ou viga")
+                comp = math.dist(*MD._reta_do_mundo(grupos[0]))
+                r = self._perguntar("Dividir", [("d", f"Distância desde o início (0 a {comp:.2f} m)", round(comp / 2, 3))])
+                if r is None:
+                    return
+                MD.dividir(self.cena, self.historia, grupos[0], r["d"])
+        except ValueError as erro:
+            self._avisar(str(erro))
+            return
+        self.cena.selection.clear()
+        self.janela.viewport.update()
+        self.atualizar()
+
+    # ---- telhados ----------------------------------------------------------
+    def atualizar_telhados(self):
+        try:
+            n = E.atualizar_telhados(self.cena, self.historia)
+        except ValueError as erro:
+            self._avisar(str(erro))
+            return
+        self.janela.viewport.update()
+        self.janela.viewport.flash_status(f"{n} telhado(s) atualizados", 4000)
+
+    def aguas_do_telhado(self):
+        """Inclinação (e empena) de cada lado do telhado selecionado."""
+        escolhidos = [g for g in self._selecao() if E.dados(g)["tipo"] == "telhado"]
+        if len(escolhidos) != 1:
+            self.janela.viewport.flash_status("Selecione um telhado", 4000)
+            return None
+        grupo = escolhidos[0]
+        try:
+            dialogo = DialogoAguas(self.janela, E.dados(grupo))
+        except ValueError as erro:
+            self._avisar(str(erro))
+            return None
+
+        def aceitar():
+            mudancas = dialogo.mudancas()
+            if mudancas:
+                self.selecionados = [grupo]
+                QTimer.singleShot(0, lambda: self._editar_selecionados(mudancas))
+
+        dialogo.accepted.connect(aceitar)
+        dialogo.setAttribute(Qt.WA_DeleteOnClose)
+        dialogo.open()
+        return dialogo
+
+    def lista_de_materiais(self):
+        """Madeira, telhas e metro linear: do que está selecionado, ou do projeto inteiro."""
+        escolhidos = [g for g in self.cena.selection if E.dados(g)]
+        telhados = [g for g in escolhidos if E.dados(g)["tipo"] == "telhado"]
+
+        def calcular(perda):
+            lineares = E.lineares(self.cena, escolhidos)
+            de_escada = E.escadas_por_material(self.cena, escolhidos)
+            if escolhidos and not any(E.dados(g)["tipo"] == "escada" for g in escolhidos):
+                de_escada = []
+            madeira = ([], [], [])
+            if telhados or not escolhidos:
+                try:
+                    madeira = E.materiais(self.cena, telhados, perda)
+                except ValueError:
+                    pass
+            return (*madeira, lineares, de_escada)
+
+        if not any(calcular(0.0)):
+            self._avisar("Não há telhado montado, escada, rodapé, rodateto, guarda-corpo nem corrimão para listar.")
+            return None
+        dialogo = DialogoMateriais(self.janela, calcular)
+        if escolhidos:
+            dialogo.setWindowTitle("Lista de materiais - seleção")
+        dialogo.setAttribute(Qt.WA_DeleteOnClose)
+        dialogo.open()
+        return dialogo
+
+    # ---- converter em BIM ------------------------------------------------
+    def converter_em_bim(self):
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            itens = converter.analisar(self.cena, list(self.cena.selection))
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not itens:
+            self._avisar("Nenhum objeto reconhecido. O reconhecimento usa grupos (geometria solta fica de fora): "
+                         "dê nomes como «Parede», «Laje» ou «Pilar» aos grupos e tente de novo.")
+            return None
+        janela = Conferencia(self.janela, itens)
+        janela.accepted.connect(lambda: QTimer.singleShot(0, lambda: self._converter(itens)))
+        janela.setAttribute(Qt.WA_DeleteOnClose)
+        janela.open()
+        return janela
+
+    def _converter(self, itens):
+        try:
+            convertidos, classificados = converter.converter(self.cena, self.historia, itens)
+        except ValueError as erro:
+            self._avisar(f"Não foi possível converter: {erro}")
+            return
+        self.janela.viewport.update()
+        self.atualizar()
+        self.janela.viewport.flash_status(
+            f"{convertidos} convertido(s) em elemento, {classificados} só classificado(s). Ctrl+Z desfaz.", 8000)
+
+    # ---- biblioteca ------------------------------------------------------
+    def _encher_biblioteca(self):
+        self.biblioteca.clear()
+        nos = {}
+
+        def no(caminho):
+            """O ramo «A/B», criando o que faltar."""
+            if caminho not in nos:
+                pai, _, nome = caminho.rpartition("/")
+                nos[caminho] = QTreeWidgetItem(no(pai) if pai else self.biblioteca, [nome])
+            return nos[caminho]
+
+        itens = list(E.BIBLIOTECA) + [("Meus itens", n, t, p) for n, t, p in minha_biblioteca()]
+        for categoria, nome, tipo, params in itens:
+            item = QTreeWidgetItem(no(categoria), [nome])
+            item.setIcon(0, icone(tipo))
+            item.setData(0, Qt.UserRole, (tipo, params))
+
+        def arquivos(pai, conteudo):
+            for nome, filho in conteudo["pastas"].items():
+                arquivos(QTreeWidgetItem(pai, [nome]), filho)
+            for caminho in conteudo["arquivos"]:
+                item = QTreeWidgetItem(pai, [caminho.stem])
+                item.setIcon(0, icone("objeto"))
+                item.setToolTip(0, str(caminho))
+                item.setData(0, Qt.UserRole, ("arquivo", str(caminho)))
+
+        for titulo, pasta in bibliotecas.pastas():
+            conteudo = bibliotecas.listar(pasta)
+            if conteudo["pastas"] or conteudo["arquivos"]:
+                arquivos(QTreeWidgetItem(self.biblioteca, [titulo]), conteudo)
+        ajuda = QTreeWidgetItem(self.biblioteca, ["Revit e ArchiCAD: como usar"])
+        ajuda.setData(0, Qt.UserRole, ("ajuda", None))
+
+    def filtrar_biblioteca(self, texto):
+        alvo = texto.strip().casefold()
+
+        def filtrar(item, dentro):
+            bate = dentro or alvo in item.text(0).casefold()
+            filhos = [filtrar(item.child(i), bate and bool(alvo)) for i in range(item.childCount())]
+            visivel = not alvo or bate or any(filhos)
+            item.setHidden(not visivel)
+            if alvo and any(filhos):
+                item.setExpanded(True)
+            return visivel
+
+        for i in range(self.biblioteca.topLevelItemCount()):
+            filtrar(self.biblioteca.topLevelItem(i), False)
+
+    def adicionar_pasta(self):
+        pasta = QFileDialog.getExistingDirectory(self.janela, "Pasta com componentes (.skp, .ifc, .igz…)")
+        if not pasta:
+            return
+        try:
+            bibliotecas.adicionar_pasta(pasta)
+        except OSError as erro:
+            self._avisar(f"Não foi possível guardar a pasta: {erro}")
+            return
+        self._encher_biblioteca()
+        if not bibliotecas.listar(pasta)["arquivos"] and not bibliotecas.listar(pasta)["pastas"]:
+            self._avisar("A pasta não tem arquivos que o ArchBIM abra.\n\n" + bibliotecas.SEM_LEITURA)
+
+    def inserir_arquivo(self, caminho: Path):
+        """Lê um arquivo da biblioteca e o entrega à ferramenta de colocar da base."""
+        escala = 1.0
+        if caminho.suffix.lower() in (".obj", ".stl"):
+            escala = self.janela._obj_unit(caminho)
+            if escala is None:
+                return None
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.janela.viewport.end_group_edit()
+            comp = bibliotecas.componente(self.cena, caminho, escala)
+        except Exception as erro:  # noqa: BLE001 - arquivo de terceiros: mostrar, não derrubar
+            comp, falha = None, str(erro)
+        else:
+            falha = "o arquivo não tem geometria"
+        finally:
+            QApplication.restoreOverrideCursor()
+        if comp is None:
+            self._avisar(f"Não foi possível usar {caminho.name}: {falha}")
+            return None
+        self.janela._start_place(comp, anchor=QVector3D(0, 0, 0))
+        self.janela.viewport.setFocus()
+        self.janela.viewport.flash_status(f"{comp.name}: clique onde quer colocar", 6000)
+        return comp
+
+    def _usar_item(self, item, _coluna=0):
+        dado = item.data(0, Qt.UserRole)
+        if not dado:
+            return
+        tipo, params = dado
+        if tipo == "ajuda":
+            QMessageBox.information(self.janela, "Revit e ArchiCAD", bibliotecas.SEM_LEITURA)
+            return
+        if tipo == "arquivo":
+            self.inserir_arquivo(Path(params))
+            return
+        alvo = [g for g in self.cena.selection if (E.dados(g) or {}).get("tipo") == tipo]
+        if alvo:                       # com um elemento do mesmo tipo selecionado, o item o substitui
+            self.selecionados = alvo
+            self._editar_selecionados(mudancas_do_item(tipo, params))
+            return
+        self.parametros[tipo].clear()
+        self.parametros[tipo].update({**parametros_de(tipo), **params})
+        self._visto = None
+        self.cena.selection.clear()
+        self.ferramenta(tipo)
+
+    def guardar(self, tipo, editando):
+        nome, ok = QInputDialog.getText(self.janela, "Guardar na biblioteca", "Nome do item:")
+        if not (ok and nome.strip()):
+            return
+        origem = E.dados(self.selecionado) if editando else self.parametros[tipo]
+        valores = {k: origem[k] for k in parametros_de(tipo) if origem.get(k) not in (None, "") and k != "fechada"}
+        if editando:               # os campos de criação já gravam direto em self.parametros
+            valores.update({k: f() for k, f in self.campos.items() if f() not in (None, "") and k != "fechada"})
+        try:
+            guardar_na_biblioteca(nome.strip(), tipo, valores)
+        except OSError as erro:
+            self._avisar(f"Não foi possível guardar: {erro}")
+            return
+        self._encher_biblioteca()
+
+    # ---- navegador, pavimentos e vistas ----------------------------------
+    def _encher_navegador(self, pavs):
+        self.combo_pavimento.clear()
+        for p in pavs["pavimentos"]:
+            self.combo_pavimento.addItem(f"{p['nome']}  ({p['cota']:+.2f})")
+        self.combo_pavimento.setCurrentIndex(pavs["ativo"])
+        t = self.navegador
+        t.clear()
+
+        def ramo(titulo, itens):
+            r = QTreeWidgetItem(t, [titulo])
+            for texto, dado, ic in itens:
+                i = QTreeWidgetItem(r, [texto])
+                i.setIcon(0, icone(ic))
+                i.setData(0, Qt.UserRole, dado)
+                if dado == ("pavimento", pavs["ativo"]):
+                    f = i.font(0)
+                    f.setBold(True)
+                    i.setFont(0, f)
+            r.setExpanded(True)
+
+        ramo("Pavimentos", [(p["nome"], ("pavimento", i), "planta") for i, p in
+                            reversed(list(enumerate(pavs["pavimentos"])))])
+        ramo("Vistas 3D", [("Perspectiva", ("3d", None), "tres_d")] +
+             [(n, ("camera", n), "tres_d") for n in ("Frontal", "Posterior", "Esquerda", "Direita")])
+        ramo("Elevações", [(e["nome"], ("elevacao", e["id"]), "corte") for e in elevacoes.listar(self.cena)])
+        ramo("Cortes", [(f"{s.name or f'Corte {i + 1}'}  ({cortes.angulo(s):.0f}°)" if cortes.vertical(s)
+                         else s.name or f"Corte {i + 1}", ("corte", s.uid), "corte")
+                        for i, s in enumerate(p for p in self.cena.section_planes
+                                              if p.name not in (CORTE_PLANTA, elevacoes.CORTE_ELEVACAO))])
+        ramo("Documentos", [("Compositor de pranchas", ("pranchas", None), "pranchas")])
+
+    # ---- abas ----------------------------------------------------------------
+    def _barra_das_abas(self):
+        """Cada planta, elevação, corte ou vista aberta ganha uma aba acima do desenho."""
+        self.janela.addToolBarBreak(Qt.TopToolBarArea)
+        barra = self._barra("Vistas abertas", "ab_vistas")
+        self.abas = QTabBar()
+        self.abas.setTabsClosable(True)
+        self.abas.setExpanding(False)
+        self.abas.setDocumentMode(True)
+        self.abas.setDrawBase(False)
+        self.abas.tabBarClicked.connect(self._ir_para_aba)
+        self.abas.tabCloseRequested.connect(self._fechar_aba)
+        barra.addWidget(self.abas)
+        self._cena_das_abas = None
+
+    def _aba(self, que, qual, titulo):
+        """Traz para a frente (ou cria) a aba da vista recém-aberta e centraliza o projeto nela."""
+        if self.cena is not self._cena_das_abas:             # outro arquivo: as abas eram do anterior
+            self._cena_das_abas = self.cena
+            while self.abas.count():
+                self.abas.removeTab(0)
+        chave = [que, qual]
+        i = next((i for i in range(self.abas.count()) if list(self.abas.tabData(i)) == chave), None)
+        if i is None:
+            i = self.abas.addTab(titulo)
+            self.abas.setTabData(i, chave)
+        self.abas.setTabText(i, titulo)
+        self.abas.setCurrentIndex(i)
+        self._mostrar_cotas_da_aba()
+        self._enquadrar()
+
+    def _ir_para_aba(self, i):
+        if i >= 0:
+            que, qual = self.abas.tabData(i)
+            if not self._abrir_vista(que, qual):
+                self.abas.removeTab(i)                       # o pavimento, a elevação ou o corte foi excluído
+
+    def _fechar_aba(self, i):
+        era_a_atual = i == self.abas.currentIndex()
+        self.abas.removeTab(i)
+        if era_a_atual and self.abas.count():
+            self._ir_para_aba(self.abas.currentIndex())
+
+    def _navegar(self, item, _coluna=0):
+        dado = item.data(0, Qt.UserRole)
+        if dado:
+            self._abrir_vista(*dado)
+
+    def _abrir_vista(self, que, qual):
+        """Abre a vista pedida pelo navegador ou por uma aba; False se ela não existe mais."""
+        if que == "pavimento":
+            if qual >= len(E.projeto(self.cena)["pavimentos"]):
+                return False
+            self._ativar(qual)
+            self.planta()
+        elif que == "3d":
+            self.tres_d()
+        elif que == "elevacao":
+            if elevacoes.por_id(self.cena, qual) is None:
+                return False
+            self.abrir_elevacao(qual)
+        elif que == "camera":
+            self._sem_corte()
+            self.menus[f"Câmera/Visualizações Padrão/{qual}"].trigger()
+            self._aba(que, qual, qual)
+        elif que == "corte":
+            plano = next((s for s in self.cena.section_planes if s.uid == qual), None)
+            if plano is None:
+                return False
+            self.abrir_corte(plano)
+        else:
+            self.menus["Arquivo/Compositor de folhas"].trigger()
+        return True
+
+    def _ativar(self, indice):
+        E.ativar_pavimento(self.cena, self.historia, indice)
+        self.atualizar()
+
+    def novo_pavimento(self):
+        pavs = E.projeto(self.cena)["pavimentos"]
+        topo = max(pavs, key=lambda p: p["cota"])
+        nome, ok = QInputDialog.getText(self.janela, "Novo pavimento", "Nome:", text=f"{len(pavs)}º pavimento")
+        if not ok:
+            return
+        cota, ok = QInputDialog.getDouble(self.janela, "Novo pavimento", "Cota (m):",
+                                          topo["cota"] + topo["altura"], -100, 1000, 2)
+        if not ok:
+            return
+        altura, ok = QInputDialog.getDouble(self.janela, "Novo pavimento", "Altura (m):", topo["altura"], 0.5, 50, 2)
+        if not ok:
+            return
+        try:
+            E.novo_pavimento(self.cena, self.historia, nome, cota, altura)
+        except ValueError as erro:
+            self._avisar(str(erro))
+        self.atualizar()
+
+    # ---- elevações -----------------------------------------------------------
+    def abrir_elevacao(self, ident):
+        """Vista plana, de frente, com as linhas de nível; a linha do marcador corta o que está antes dela."""
+        e = elevacoes.por_id(self.cena, ident)
+        if e is None:
+            return
+        self._sem_corte()
+        self._suspender_3d(True)
+        vp = self.janela.viewport
+        if e["a"] is not None:
+            ponto = QVector3D(e["a"][0], e["a"][1], 0)
+            para_o_olho = QVector3D(-e["f"][0], -e["f"][1], 0)
+            plano = next((s for s in self.cena.section_planes if s.name == elevacoes.CORTE_ELEVACAO), None)
+            if plano is None:
+                plano = SectionPlane(ponto, para_o_olho, name=elevacoes.CORTE_ELEVACAO, hidden=True)
+                self.historia.execute(PlaceSectionPlaneCommand(plano))
+            else:
+                plano.point, plano.normal = ponto, para_o_olho
+                self.historia.execute(SetActiveSectionCommand(plano))
+            self.cena.bump_sections()
+        if vp.active_tool is not None and isinstance(vp.active_tool, elevacoes.MarcaElevacao):
+            vp.set_active_tool(None)
+        vp.set_projection("parallel")
+        vp.camera.yaw, vp.camera.pitch = elevacoes.guinada(e), 0.0
+        self.elevacao_aberta = ident
+        self._aba("elevacao", ident, e["nome"])
+        vp.flash_status(f"{e['nome']}: selecione um elemento para ver e editar as cotas na barra", 6000)
+        vp.update()
+
+    def nova_elevacao(self):
+        self.planta()
+        self.janela.viewport.set_active_tool(elevacoes.MarcaElevacao(self))
+        self.janela.viewport.setFocus()
+
+    def elevacao_criada(self, ident):
+        self._visto = None
+        self.atualizar()
+        QTimer.singleShot(0, lambda: self.abrir_elevacao(ident))
+
+    def renomear_elevacao(self):
+        e = elevacoes.por_id(self.cena, self.elevacao_aberta) if self.elevacao_aberta else None
+        if e is None or e["a"] is None:
+            self._avisar("Abra uma elevação criada por você para renomear.")
+            return
+        nome, ok = QInputDialog.getText(self.janela, "Elevação", "Nome:", text=e["nome"])
+        if ok:
+            try:
+                elevacoes.renomear(self.cena, self.historia, e["id"], nome)
+            except ValueError as erro:
+                self._avisar(str(erro))
+        self._visto = None
+        self.atualizar()
+
+    def excluir_elevacao(self):
+        try:
+            elevacoes.excluir(self.cena, self.historia, self.elevacao_aberta)
+        except ValueError as erro:
+            self._avisar("Abra a elevação que quer excluir. " + str(erro).capitalize() + ".")
+            return
+        self.elevacao_aberta = None
+        self.tres_d()
+        self._visto = None
+        self.atualizar()
+
+    def pavimentos(self):
+        dialogo = elevacoes.DialogoPavimentos(self.janela, self.cena, self.historia)
+        dialogo.setAttribute(Qt.WA_DeleteOnClose)
+        dialogo.accepted.connect(self.modelos_mudaram)
+        dialogo.open()
+        return dialogo
+
+    # ---- cortes --------------------------------------------------------------
+    def abrir_corte(self, plano):
+        """Ativa o corte; sendo vertical, mostra de frente, em projeção paralela."""
+        self.historia.execute(SetActiveSectionCommand(plano))
+        self._suspender_3d(True)
+        vp = self.janela.viewport
+        if cortes.vertical(plano):
+            self.corte_aberto, self.elevacao_aberta = plano.uid, None
+            vp.set_projection("parallel")
+            vp.camera.yaw, vp.camera.pitch = cortes.guinada(plano), 0.0
+        self._aba("corte", plano.uid, plano.name)
+        vp.update()
+
+    def corte_criado(self, plano):
+        self.corte_aberto, self._visto = plano.uid, None
+        self.janela._activate_tool("select")
+        self.atualizar()
+        self.janela.viewport.flash_status(f"{plano.name} criado. Clique nele no Navegador > Cortes para ver.", 8000)
+
+    def _corte_atual(self):
+        """O corte em que o menu age: o ativo, o último aberto ou o único que existe."""
+        todos = cortes.cortes(self.cena)
+        ativo = self.cena.active_section()
+        if ativo in todos:
+            return ativo
+        achado = next((s for s in todos if s.uid == self.corte_aberto), None)
+        if achado is None and len(todos) == 1:
+            achado = todos[0]
+        if achado is None:
+            self._avisar("Abra o corte no Navegador > Cortes.")
+        return achado
+
+    def ajustar_corte(self):
+        plano = self._corte_atual()
+        if plano is None:
+            return None
+        dialogo = cortes.DialogoCorte(self.janela, plano)
+        dialogo.setAttribute(Qt.WA_DeleteOnClose)
+
+        def aceitar():
+            aberto = self.cena.active_section() is plano and not self.janela.viewport.camera.perspective \
+                and abs(self.janela.viewport.camera.pitch) < 0.02
+            cortes.ajustar(self.cena, self.historia, plano, dialogo.graus.value(), dialogo.deslocar.value(),
+                           dialogo.inverter.isChecked())
+            self._visto = None
+            if aberto:
+                self.abrir_corte(plano)
+            self.atualizar()
+            self.janela.viewport.update()
+
+        dialogo.accepted.connect(aceitar)
+        dialogo.open()
+        return dialogo
+
+    def excluir_corte(self):
+        plano = self._corte_atual()
+        if plano is None:
+            return
+        self.historia.execute(DeleteSectionPlanesCommand([plano]))
+        self.corte_aberto, self._visto = None, None
+        self.atualizar()
+        self.janela.viewport.update()
+
+    # ---- corte 3D ------------------------------------------------------------
+    def cortes_3d(self):
+        if self.painel3d is None:
+            self.painel3d = cortes3d.Painel(self)
+        self._suspender_3d(False)
+        self.painel3d.encher()
+        self.painel3d.show()
+        self.painel3d.raise_()
+        return self.painel3d
+
+    def marcar_corte3d(self, pontos=2):
+        vp = self.janela.viewport
+        self._suspender_3d(False)
+        vp.set_active_tool(cortes3d.Marcar(self, pontos))
+        vp.setFocus()
+        self._visto = None
+        self.atualizar()
+
+    def corte3d_mudou(self):
+        if self.painel3d is not None:
+            QTimer.singleShot(0, self.painel3d.encher)
+        self.janela.viewport.update()
+
+    def _suspender_3d(self, suspender):
+        """Planta, elevações e cortes mostram o desenho sem os cortes 3D."""
+        self.cena.archbim_cortes_suspensos = suspender
+        self.cena.bump_sections()
+        self.janela.viewport.update()
+
+    def _sem_corte(self):
+        ativo = self.cena.active_section()
+        if ativo is not None and (ativo.name in (CORTE_PLANTA, elevacoes.CORTE_ELEVACAO)
+                                  or (ativo.hidden and cortes.vertical(ativo))):
+            self.historia.execute(SetActiveSectionCommand(None))
+
+    def planta(self):
+        """Corte horizontal a 1,20 m do piso, visto de cima em projeção paralela."""
+        z = E.pavimento(self.cena)["cota"] + E.corte_da_planta(self.cena)
+        plano = next((s for s in self.cena.section_planes if s.name == CORTE_PLANTA), None)
+        if plano is None:
+            plano = SectionPlane(QVector3D(0, 0, z), QVector3D(0, 0, 1), name=CORTE_PLANTA, hidden=True)
+            self.historia.execute(PlaceSectionPlaneCommand(plano))
+        else:
+            plano.point = QVector3D(0, 0, z)
+            self.historia.execute(SetActiveSectionCommand(plano))
+        self.cena.selection.clear()
+        self._suspender_3d(True)
+        vp = self.janela.viewport
+        vp.camera.set_view("top")
+        vp.set_projection("parallel")
+        self._aba("pavimento", E.projeto(self.cena)["ativo"], f"Planta · {E.pavimento(self.cena)['nome']}")
+        vp.update()
+
+    def tres_d(self):
+        self._sem_corte()
+        self._suspender_3d(False)
+        vp = self.janela.viewport
+        vp.set_projection("perspective")
+        vp.camera.set_view("iso")
+        self._aba("3d", None, "3D")
+        vp.update()
+
+    # ---- arquivos --------------------------------------------------------
+    def abrir(self):
+        todos = " ".join(f"*{e}" for e in (*ABRIVEIS, *FECHADOS))
+        caminho, _ = QFileDialog.getOpenFileName(
+            self.janela, "Abrir", "", f"Todos os formatos ({todos});;Todos os arquivos (*)")
+        if caminho:
+            self.janela.open_path(Path(caminho))
+
+    def abrir_arquivo(self, caminho: Path) -> bool:
+        """Os formatos que o ``open_path`` da base não trata."""
+        ext = caminho.suffix.lower()
+        if ext in FECHADOS:
+            programa, saida = FECHADOS[ext]
+            QMessageBox.information(
+                self.janela, "Formato fechado",
+                f"«{caminho.name}» é um formato fechado do {programa}; o ArchBIM não consegue lê-lo.\n\n"
+                f"No {programa}, exporte como {saida} e abra o arquivo exportado.")
+            return False
+        try:
+            if ext == ".ifc":
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+                try:
+                    n = ifc_importar.importar(self.cena, self.historia, caminho)
+                finally:
+                    QApplication.restoreOverrideCursor()
+                self.janela.viewport.flash_status(f"{n} elementos IFC importados", 6000)
+            elif ext == ".glb":
+                return self.janela._import_glb_path(caminho)
+            else:
+                escala = self.janela._obj_unit(caminho)
+                if escala is None:
+                    return False
+                if ext == ".obj":
+                    return self.janela._import_obj_path(caminho, escala)
+                return self.janela._import_stl_path(caminho, escala)
+        except Exception as erro:  # noqa: BLE001 - arquivo de terceiros: mostrar, não derrubar
+            self._avisar(f"Não foi possível abrir {caminho.name}: {erro}")
+            return False
+        self.menus["Câmera/Zoom Extensões"].trigger()
+        return True
+
+    def abrir_no_ingetrazo(self):
+        exe = ingetrazo_exe()
+        if exe is None:
+            self._avisar("O IngeTrazo não foi encontrado neste computador.")
+            return
+        self.menus["Arquivo/Salvar"].trigger()
+        caminho = getattr(self.janela, "_current_path", None)
+        if not caminho:
+            self._avisar("Salve o projeto antes de abri-lo no IngeTrazo.")
+            return
+        subprocess.Popen([str(exe), str(caminho)])
+
+    def sobre(self):
+        from core.version import __version__ as base
+        QMessageBox.about(
+            self.janela, "Sobre o ArchBIM",
+            f"<h3>ArchBIM {__version__}</h3>BIM, 3D e desenho.<br><br>Baseado no <b>IngeTrazo {base}</b>, "
+            "© 2026 Marco Sumari Tellez e colaboradores.<br>Software livre, GPL-3.0-or-later, sem qualquer "
+            "garantia.<br><br>Perfis metálicos são valores de referência: confira com o fabricante.")
+
+
+def montar(janela) -> Casca:
+    if getattr(janela, "_casca", None) is None:
+        janela._casca = Casca(janela)
+        if janela._casca.faltando:
+            import logging
+            logging.getLogger("archbim").error("comandos sem ação de origem: %s", janela._casca.faltando)
+    return janela._casca

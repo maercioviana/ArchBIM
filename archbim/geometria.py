@@ -1,0 +1,552 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Parâmetros -> faces. Sem cena e sem janela; metros, Z para cima, faces para fora."""
+from __future__ import annotations
+
+import math
+
+PERFIL_I = "perfil I"
+TUBO_RET, TUBO_CIRC = "tubo retangular", "tubo circular"
+SECOES = ("retangular", "circular", PERFIL_I, "perfil U", "cantoneira L", "perfil T", TUBO_RET, TUBO_CIRC)
+REDONDAS = ("circular", TUBO_CIRC)
+TELHADOS = ("duas águas", "quatro águas", "uma água", "plana")
+REFERENCIAS = ("eixo", "face esquerda", "face direita")
+ESTRUTURAS = ("básica", "composta", "perfil complexo")
+ESTRUTURAS_LAJE = ESTRUTURAS[:2]
+FORMAS_TOPO = ("reto", "inclinado", "oitão")
+PLANOS = ("topo", "base", "núcleo do topo", "núcleo da base")
+
+_REBOCO, _BLOCO, _GESSO = (0.90, 0.88, 0.83, 1.0), (0.78, 0.44, 0.30, 1.0), (0.95, 0.95, 0.93, 1.0)
+_LA, _CONCRETO, _CERAMICA = (0.93, 0.80, 0.35, 1.0), (0.70, 0.70, 0.70, 1.0), (0.62, 0.34, 0.22, 1.0)
+_PRETO, _MADEIRA, _MADEIRA2 = (0.20, 0.20, 0.22, 1.0), (0.72, 0.52, 0.30, 1.0), (0.60, 0.42, 0.24, 1.0)
+#: camadas (nome, espessura, cor, é núcleo): parede de fora para dentro, laje de cima para baixo
+COMPOSICOES = {
+    "parede": {
+        "alvenaria rebocada 15": (("reboco externo", .025, _REBOCO, False), ("bloco", .115, _BLOCO, True),
+                                  ("reboco interno", .010, _REBOCO, False)),
+        "alvenaria rebocada 20": (("reboco externo", .030, _REBOCO, False), ("bloco", .145, _BLOCO, True),
+                                  ("reboco interno", .025, _REBOCO, False)),
+        "drywall 10": (("chapa de gesso", .0125, _GESSO, False), ("lã mineral", .075, _LA, True),
+                       ("chapa de gesso", .0125, _GESSO, False)),
+        "externa com isolamento 25": (("reboco externo", .025, _REBOCO, False), ("isolante", .050, _LA, False),
+                                      ("bloco", .140, _BLOCO, True), ("reboco interno", .035, _REBOCO, False)),
+    },
+    "laje": {
+        "piso + contrapiso + concreto 17": (("cerâmica", .010, _CERAMICA, False), ("contrapiso", .040, _REBOCO, False),
+                                            ("concreto", .120, _CONCRETO, True)),
+        "cobertura impermeabilizada 19": (("proteção", .030, _REBOCO, False), ("manta", .005, _PRETO, False),
+                                          ("regularização", .030, _REBOCO, False), ("concreto", .120, _CONCRETO, True),
+                                          ("forro", .005, _GESSO, False)),
+    },
+    # na viga as camadas são partes iguais da altura: (nome, proporção, cor, núcleo)
+    "viga": {
+        "laminada 3 lamelas": (("lamela", 1, _MADEIRA, True), ("lamela", 1, _MADEIRA2, True), ("lamela", 1, _MADEIRA, True)),
+        "concreto com capa": (("capa", 1, _REBOCO, False), ("concreto", 8, _CONCRETO, True), ("capa", 1, _REBOCO, False)),
+    },
+}
+
+
+def camadas(tipo, p):
+    nomes = COMPOSICOES[tipo]
+    return nomes.get(p.get("composicao")) or next(iter(nomes.values()))
+
+
+def _com_rodape(t, h):
+    u, v = t / 2, min(0.10, h / 4)
+    return [(-u - .015, 0), (-u - .015, v), (-u, v), (-u, h), (u, h), (u, v), (u + .015, v), (u + .015, 0)]
+
+
+def _talude(t, h):
+    return [(-t, 0), (-t / 2, h), (t / 2, h), (t, 0)]
+
+
+def _com_capa(t, h):
+    u, v = t / 2, h - min(0.08, h / 4)
+    return [(-u, 0), (-u, v), (-u - .04, v), (-u - .04, h), (u + .04, h), (u + .04, v), (u, v), (u, 0)]
+
+
+#: perfis complexos de parede: (t, h) -> contorno (u para a esquerda do traçado, v a partir da base)
+PERFIS_PAREDE = {"com rodapé": _com_rodape, "talude (base larga)": _talude, "com capa no topo": _com_capa}
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _mais(a, b):
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def extrusao(contorno, vetor):
+    """Prisma de um contorno plano 3D ao longo de ``vetor``."""
+    n = [0.0, 0.0, 0.0]
+    for a, b in zip(contorno, contorno[1:] + contorno[:1]):
+        n[0] += (a[1] - b[1]) * (a[2] + b[2])
+        n[1] += (a[2] - b[2]) * (a[0] + b[0])
+        n[2] += (a[0] - b[0]) * (a[1] + b[1])
+    if sum(i * j for i, j in zip(n, vetor)) < 0:
+        contorno = contorno[::-1]
+    topo = [_mais(p, vetor) for p in contorno]
+    faces = [contorno[::-1], topo]
+    for i, a in enumerate(contorno):
+        j = (i + 1) % len(contorno)
+        faces.append([a, contorno[j], topo[j], topo[i]])
+    return faces
+
+
+def caixa(x0, y0, z0, x1, y1, z1):
+    return extrusao([(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)], (0.0, 0.0, z1 - z0))
+
+
+def _positivo(**valores):
+    for nome, v in valores.items():
+        if not (isinstance(v, (int, float)) and math.isfinite(v) and v > 0):
+            raise ValueError(f"{nome} precisa ser maior que zero")
+
+
+def _direcao(a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    comp = math.hypot(dx, dy)
+    if not comp > 1e-3:
+        raise ValueError("os pontos são coincidentes")
+    return dx / comp, dy / comp, comp
+
+
+def _meias_esquadrias(pts, fechada, distancia):
+    """Vetor de deslocamento de cada vértice para a esquerda do traçado, com meia-esquadria."""
+    n = len(pts)
+    normais = []
+    for i in range(n if fechada else n - 1):
+        ux, uy, _ = _direcao(pts[i], pts[(i + 1) % n])
+        normais.append((-uy, ux))
+    saida = []
+    for i in range(n):
+        a = normais[i - 1] if (i > 0 or fechada) else normais[0]
+        b = normais[i] if i < len(normais) else normais[-1]
+        k = 1.0 + a[0] * b[0] + a[1] * b[1]
+        if k < 0.05:
+            raise ValueError("a parede volta sobre si mesma")
+        saida.append(((a[0] + b[0]) / k * distancia, (a[1] + b[1]) / k * distancia))
+    return saida
+
+
+def eixo(p):
+    """Os pontos do eixo central: o traçado desenhado, deslocado conforme a linha de referência."""
+    ref, pts = p.get("referencia", "eixo"), p["pontos"]
+    if ref == "eixo":
+        return pts
+    d = -p["espessura"] / 2 if ref == "face esquerda" else p["espessura"] / 2
+    return [(x + dx, y + dy) for (x, y), (dx, dy) in
+            zip(pts, _meias_esquadrias(pts, bool(p.get("fechada")), d))]
+
+
+def cotas(p):
+    """Altura de cada ponto do traçado em relação a ``z``; zeros quando é nivelado."""
+    c = p.get("cotas") or ()
+    return [float(c[i]) if i < len(c) else 0.0 for i in range(len(p["pontos"]))]
+
+
+def _planas(face):
+    """A face, ou dois triângulos quando a inclinação com meia-esquadria a empena."""
+    if len(face) != 4:
+        return [face]
+    a, b, c, d = face
+    u, v, w = _sub(b, a), _sub(c, a), _sub(d, a)
+    fora = (w[0] * (u[1] * v[2] - u[2] * v[1]) + w[1] * (u[2] * v[0] - u[0] * v[2])
+            + w[2] * (u[0] * v[1] - u[1] * v[0]))
+    return [face] if abs(fora) < 1e-7 else [[a, b, c], [a, c, d]]
+
+
+def pecas_parede(p):
+    """[(faces, cor ou None)] da parede: um perfil varrido pelo traçado, com meia-esquadria."""
+    t, h = p["espessura"], p["altura"]
+    z = p["z"] + p.get("elevacao", 0.0)
+    fechada = bool(p.get("fechada"))
+    _positivo(espessura=t, altura=h)
+    n = len(p["pontos"])
+    if n < (3 if fechada else 2):
+        raise ValueError("pontos insuficientes para a parede")
+    pts, sobe = list(eixo(p)), cotas(p)
+    alturas = [h] * n
+    forma = p.get("forma_topo", "reto")
+    if forma != "reto":
+        if fechada or n != 2:
+            raise ValueError("topo inclinado e oitão valem para parede de um trecho só")
+        pico = p.get("altura_pico") or 0.0
+        _positivo(altura_do_pico=pico)
+        if forma == "oitão":
+            a, b = pts
+            pts = [a, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), b]
+            sobe = [sobe[0], (sobe[0] + sobe[1]) / 2, sobe[1]]
+            alturas, n = [h, pico, h], 3
+        else:
+            alturas = [h, pico]
+
+    estrutura = p.get("estrutura", "básica")
+    cores = []           # uma por aresta do perfil
+    if estrutura == "perfil complexo":
+        desenho = PERFIS_PAREDE.get(p.get("perfil")) or _com_rodape
+        perfis = [desenho(t, a) for a in alturas]
+        cores = [None] * len(perfis[0])
+        tampas = None
+    else:
+        lista = camadas("parede", p) if estrutura == "composta" else (("", t, None, True),)
+        # u cresce para a esquerda; a 1ª camada (externa) fica na face esquerda
+        cortes, tintas = [-t / 2], []
+        for _nome, e, cor, _n in reversed(lista):
+            cortes.append(cortes[-1] + e)
+            tintas.append(cor)
+        cortes[-1] = t / 2
+        meio = cortes[1:-1]
+        perfis = [[(-t / 2, 0), (-t / 2, a)] + [(u, a) for u in meio] + [(t / 2, a), (t / 2, 0)]
+                  + [(u, 0) for u in reversed(meio)] for a in alturas]
+        cores = [tintas[0]] + tintas + [tintas[-1]] + tintas[::-1]
+        tampas = (cortes, tintas)
+
+    desvios = {}
+
+    def ponto(i, k):
+        u, v = perfis[i][k]
+        chave = round(u, 9)
+        if chave not in desvios:
+            desvios[chave] = _meias_esquadrias(pts, fechada, u)
+        dx, dy = desvios[chave][i]
+        return (pts[i][0] + dx, pts[i][1] + dy, z + sobe[i] + v)
+
+    pecas = []
+    m = len(perfis[0])
+    for k in range(m):
+        q = (k + 1) % m
+        lateral = forma != "reto" and abs(perfis[0][k][0] - perfis[0][q][0]) < 1e-9
+        if lateral:            # face inteira num polígono só, para porta e janela recortarem
+            faces = [[ponto(i, k) for i in range(n)] + [ponto(i, q) for i in reversed(range(n))]]
+        else:
+            faces = []
+            for i in range(n if fechada else n - 1):
+                j = (i + 1) % n
+                faces += _planas([ponto(i, k), ponto(j, k), ponto(j, q), ponto(i, q)])
+        pecas.append((faces, cores[k]))
+
+    if not fechada:
+        if tampas is None:
+            pecas.append(([[ponto(0, k) for k in range(m)], [ponto(n - 1, k) for k in reversed(range(m))]], None))
+        else:
+            cortes, tintas = tampas
+            # índices do perfil em cada corte: topo e base
+            topo = [1] + list(range(2, 2 + len(cortes) - 2)) + [len(cortes)]
+            base = [0] + [m - 1 - i for i in range(len(cortes) - 2)] + [len(cortes) + 1]
+            for c, cor in enumerate(tintas):
+                quad = [base[c], topo[c], topo[c + 1], base[c + 1]]
+                pecas.append(([[ponto(0, k) for k in quad], [ponto(n - 1, k) for k in reversed(quad)]], cor))
+    return pecas
+
+
+def parede(p):
+    """Todas as faces da parede (ver ``pecas_parede``)."""
+    return [f for faces, _cor in pecas_parede(p) for f in faces]
+
+
+def _camadas_laje(p):
+    if p.get("estrutura") == "composta":
+        return camadas("laje", p)
+    return (("", p["espessura"], None, True),)
+
+
+def pecas_laje(p):
+    """[(faces, cor)] da laje, uma caixa por camada, posicionada pelo plano de referência."""
+    _positivo(espessura=p["espessura"])
+    if len(p["pontos"]) < 3:
+        raise ValueError("a laje precisa de 3 pontos ou mais")
+    lista = _camadas_laje(p)
+    nucleo = [i for i, c in enumerate(lista) if c[3]] or list(range(len(lista)))
+    acima = sum(c[1] for c in lista[:nucleo[0]])
+    miolo = sum(lista[i][1] for i in nucleo)
+    total = sum(c[1] for c in lista)
+    topo = p["z"] + p["nivel"] + {"topo": 0.0, "base": total, "núcleo do topo": acima,
+                                   "núcleo da base": acima + miolo}[p.get("plano", "topo")]
+    pecas = []
+    for _nome, e, cor, _n in lista:
+        topo -= e
+        pecas.append((extrusao([(x, y, topo) for x, y in p["pontos"]], (0.0, 0.0, e)), cor))
+    return pecas
+
+
+def laje(p):
+    return [f for faces, _cor in pecas_laje(p) for f in faces]
+
+
+def _circulo(r, n=24):
+    return [(r * math.cos(2 * math.pi * i / n), r * math.sin(2 * math.pi * i / n)) for i in range(n)]
+
+
+def _secao(p):
+    """(contorno, furo) da seção em (u, v), centrada; ``furo`` só nos tubos."""
+    secao, b, h = p["secao"], p["largura"], p["profundidade"]
+    _positivo(largura=b, profundidade=h)
+    x, y = b / 2, h / 2
+    if secao == "circular":
+        return _circulo(x), None
+    if secao == "retangular":
+        return [(-x, -y), (x, -y), (x, y), (-x, y)], None
+    a, m = p["alma"], p["mesa"]
+    _positivo(alma=a, mesa=m)
+    if secao in (TUBO_RET, TUBO_CIRC):
+        if 2 * a >= min(b, h if secao == TUBO_RET else b):
+            raise ValueError("a parede do tubo é grossa demais")
+        if secao == TUBO_CIRC:
+            return _circulo(x), _circulo(x - a)
+        i, j = x - a, y - a
+        return [(-x, -y), (x, -y), (x, y), (-x, y)], [(-i, -j), (i, -j), (i, j), (-i, j)]
+    if a >= b or (2 * m if secao in (PERFIL_I, "perfil U") else m) >= h:
+        raise ValueError("alma ou mesa maiores que o perfil")
+    if secao == "perfil U":
+        return [(-x, -y), (x, -y), (x, -y + m), (-x + a, -y + m), (-x + a, y - m), (x, y - m), (x, y), (-x, y)], None
+    if secao == "cantoneira L":
+        return [(-x, -y), (x, -y), (x, -y + m), (-x + a, -y + m), (-x + a, y), (-x, y)], None
+    a /= 2
+    if secao == "perfil T":
+        return [(-a, -y), (a, -y), (a, y - m), (x, y - m), (x, y), (-x, y), (-x, y - m), (-a, y - m)], None
+    return [(-x, -y), (x, -y), (x, -y + m), (a, -y + m), (a, y - m), (x, y - m), (x, y), (-x, y),
+            (-x, y - m), (-a, y - m), (-a, -y + m), (-x, -y + m)], None
+
+
+def _barra(p, ponto3d, vetor):
+    """Extrusão da seção; ``ponto3d`` leva (u, v) ao espaço."""
+    fora, furo = _secao(p)
+    base = [ponto3d(u, v) for u, v in fora]
+    faces = extrusao(base, vetor)
+    if furo is None:
+        return faces
+    dentro = extrusao([ponto3d(u, v) for u, v in furo], vetor)
+    laterais = [f[::-1] for f in dentro[2:]]               # a parede interna olha para dentro do furo
+    n = len(fora)
+    # tampas em anel: um quadrilátero por lado, no sentido da tampa maciça
+    for tampa_f, tampa_d, invertida in ((faces[0], dentro[0], True), (faces[1], dentro[1], False)):
+        e = tampa_f[::-1] if invertida else tampa_f
+        i_ = tampa_d[::-1] if invertida else tampa_d
+        for k in range(n):
+            q = [e[k], e[(k + 1) % n], i_[(k + 1) % n], i_[k]]
+            laterais.append(q[::-1] if invertida else q)
+    return faces[2:] + laterais
+
+
+def pilar(p):
+    _positivo(altura=p["altura"])
+    c, s = math.cos(math.radians(p["angulo"])), math.sin(math.radians(p["angulo"]))
+    x, y = p["ponto"]
+    z = p["z"] + p.get("elevacao", 0.0)
+
+    def em(u, v, h=z):
+        return (x + u * c - v * s, y + u * s + v * c, h)
+
+    faces = _barra(p, em, (0.0, 0.0, p["altura"]))
+    chapa = p.get("chapa", 0.0)
+    if chapa > 0:                                           # chapa de base sob o pilar
+        i, j = p["largura"] * 0.8, (p["largura"] if p["secao"] in REDONDAS else p["profundidade"]) * 0.8
+        faces += extrusao([em(-i, -j, z - chapa), em(i, -j, z - chapa), em(i, j, z - chapa), em(-i, j, z - chapa)],
+                          (0.0, 0.0, chapa))
+    return faces
+
+
+def pecas_viga(p):
+    """[(faces, cor)] da viga entre dois pontos, com linha de referência e camadas na altura."""
+    a, b = p["pontos"]
+    ux, uy, comp = _direcao(a, b)
+    redonda = p["secao"] in REDONDAS
+    alto = p["largura"] if redonda else p["profundidade"]
+    meio = p["z"] + p["topo"] - alto / 2
+    z0, z1 = cotas(p)
+    lado = {"face esquerda": -1, "face direita": 1}.get(p.get("referencia", "eixo"), 0) * p["largura"] / 2
+
+    def em(u, v):
+        return (a[0] - uy * (u + lado), a[1] + ux * (u + lado), meio + z0 + v)
+
+    # inclinada: a seção continua a prumo, com cortes verticais nas pontas
+    vetor = (ux * comp, uy * comp, z1 - z0)
+    if p.get("estrutura") != "composta":
+        return [(_barra(p, em, vetor), None)]
+    _positivo(largura=p["largura"], profundidade=p["profundidade"])
+    lista = camadas("viga", p)
+    total = sum(c[1] for c in lista)
+    x, v = p["largura"] / 2, p["profundidade"] / 2
+    pecas = []
+    for _nome, parte, cor, _n in lista:
+        e = p["profundidade"] * parte / total
+        v -= e
+        pecas.append((extrusao([em(-x, v), em(x, v), em(x, v + e), em(-x, v + e)], vetor), cor))
+    return pecas
+
+
+def viga(p):
+    return [f for faces, _cor in pecas_viga(p) for f in faces]
+
+
+def planta_do_telhado(p):
+    """(x0, y0, z, cumeeira em x?, comprimento ao longo dela, vão transversal), já com o beiral."""
+    (ax, ay), (bx, by) = p["pontos"]
+    o = p["beiral"]
+    if o < 0:
+        raise ValueError("o beiral não pode ser negativo")
+    if abs(bx - ax) < 1e-3 or abs(by - ay) < 1e-3:
+        raise ValueError("o telhado precisa de largura e comprimento")
+    x0, x1 = min(ax, bx) - o, max(ax, bx) + o
+    y0, y1 = min(ay, by) - o, max(ay, by) + o
+    z = p["z"] + p["base"]
+    if p["forma"] != "plana" and not 0 < p["inclinacao"] < 85:
+        raise ValueError("inclinação entre 0 e 85 graus")
+    cumeeira = p.get("cumeeira", "automática")
+    ao_longo_x = (x1 - x0) >= (y1 - y0) if cumeeira == "automática" else cumeeira == "em x"
+    comp = (x1 - x0) if ao_longo_x else (y1 - y0)
+    vao = (y1 - y0) if ao_longo_x else (x1 - x0)
+    return x0, y0, z, ao_longo_x, comp, vao
+
+
+def telhado(p):
+    """O telhado como um volume só."""
+    x0, y0, z, ao_longo_x, comp, vao = planta_do_telhado(p)
+    if p["forma"] == "plana":
+        _positivo(espessura=p["espessura"])
+        x1, y1 = (x0 + comp, y0 + vao) if ao_longo_x else (x0 + vao, y0 + comp)
+        return caixa(x0, y0, z, x1, y1, z + p["espessura"])
+    sobe = (vao if p["forma"] == "uma água" else vao / 2) * math.tan(math.radians(p["inclinacao"]))
+
+    def v(l, t, h):                     # l ao longo da cumeeira, t transversal
+        return (x0 + l, y0 + t, z + h) if ao_longo_x else (x0 + t, y0 + l, z + h)
+
+    recuo = 0.0 if p["forma"] == "duas águas" else vao / 2
+    a, b, c, d = v(0, 0, 0), v(comp, 0, 0), v(comp, vao, 0), v(0, vao, 0)
+    if p["forma"] == "uma água":
+        e, f = v(0, vao, sobe), v(comp, vao, sobe)
+        faces = [[a, d, c, b], [a, b, f, e], [d, e, f, c], [b, c, f], [d, a, e]]
+    else:
+        e, f = v(recuo, vao / 2, sobe), v(comp - recuo, vao / 2, sobe)
+        faces = [[a, d, c, b], [a, b, f, e], [c, d, e, f], [b, c, f], [d, a, e]]
+    if not ao_longo_x:                  # trocar x por y espelha: inverte o sentido
+        faces = [q[::-1] for q in faces]
+    return [[pt for i, pt in enumerate(q) if pt != q[i - 1]] for q in faces]
+
+
+# Vãos em coordenadas locais: x ao longo da parede, y para cima, z para fora (a parede está em z < 0).
+def _girar_y(faces, hx, hz, graus):
+    """Gira em torno do eixo vertical (dobradiça) que passa por (hx, hz); positivo abre para +z."""
+    c, s = math.cos(math.radians(graus)), math.sin(math.radians(graus))
+    return [[(hx + (x - hx) * c - (z - hz) * s, y, hz + (x - hx) * s + (z - hz) * c) for x, y, z in f]
+            for f in faces]
+
+
+def _tombar(faces, hy, hz, graus):
+    """Gira em torno do eixo horizontal no topo da folha (maxim-ar); a base sai para +z."""
+    c, s = math.cos(math.radians(graus)), math.sin(math.radians(graus))
+    return [[(x, hy + (y - hy) * c + (z - hz) * s, hz - (y - hy) * s + (z - hz) * c) for x, y, z in f]
+            for f in faces]
+
+
+def _quadro(x0, y0, x1, y1, z0, z1, borda, miolo="vidro"):
+    """Moldura com um painel no meio."""
+    meio = (z0 + z1) / 2
+    return [(caixa(x0, y0, z0, x0 + borda, y1, z1), "batente"), (caixa(x1 - borda, y0, z0, x1, y1, z1), "batente"),
+            (caixa(x0 + borda, y0, z0, x1 - borda, y0 + borda, z1), "batente"),
+            (caixa(x0 + borda, y1 - borda, z0, x1 - borda, y1, z1), "batente"),
+            (caixa(x0 + borda, y0 + borda, meio - 0.003, x1 - borda, y1 - borda, meio + 0.003), miolo)]
+
+
+def _guarnicao(w, h, g, baixo):
+    if g <= 0:
+        return []
+    y0 = -g if baixo else 0.0
+    pecas = [caixa(-g, y0, 0.0, 0.0, h + g, 0.012), caixa(w, y0, 0.0, w + g, h + g, 0.012),
+             caixa(0.0, h, 0.0, w, h + g, 0.012)]
+    if baixo:
+        pecas.append(caixa(0.0, -g, 0.0, w, 0.0, 0.012))
+    return [(f, "batente") for f in pecas]
+
+
+def porta(p):
+    w, h, t = p["largura"], p["altura"], p["espessura_parede"]
+    _positivo(largura=w, altura=h)
+    q, fundo = p.get("batente", 0.04), -t + 0.002
+    ef, bandeira = p.get("espessura_folha", 0.035), max(0.0, p.get("bandeira", 0.0))
+    _positivo(batente=q, espessura_folha=ef)
+    modelo, graus = p.get("abertura", "de abrir"), min(max(p.get("graus", 0.0), 0.0), 170.0)
+    topo = h - q - (bandeira + q if bandeira else 0.0)
+    if w <= 3 * q or topo <= 2 * q:
+        raise ValueError("porta pequena demais para o batente e a bandeira")
+    pecas = [(caixa(0, 0, fundo, q, h, -0.002), "batente"), (caixa(w - q, 0, fundo, w, h, -0.002), "batente"),
+             (caixa(q, h - q, fundo, w - q, h, -0.002), "batente")]
+    pecas += _guarnicao(w, h, p.get("guarnicao", 0.0), False)
+    if bandeira:
+        pecas.append((caixa(q, topo, fundo, w - q, topo + q, -0.002), "batente"))
+        pecas.append((caixa(q, topo + q, -0.031, w - q, h - q, -0.025), "vidro"))
+    if modelo == "vão livre":
+        return pecas
+    folhas = max(1, int(p.get("folhas", 1)))
+    vao = (w - 2 * q) / folhas
+    direita = p.get("sentido", "esquerda") == "direita"
+    for i in range(folhas):
+        x0, x1 = q + i * vao + 0.003, q + (i + 1) * vao - 0.003
+        z1 = -0.01 - ((i % 2) * (ef + 0.008) if modelo == "de correr" and folhas > 1 else 0.0)
+        z0, y1 = z1 - ef, topo - 0.003
+        if p.get("visor") and x1 - x0 > 0.3:
+            folha = _quadro(x0, 0.005, x1, y1, z0, z1, 0.11)
+            folha = [(f, "vidro" if cor == "vidro" else "folha") for f, cor in folha]
+        else:
+            folha = [(caixa(x0, 0.005, z0, x1, y1, z1), "folha")]
+        # dobradiça: folha única segue o «sentido»; com várias, cada metade abre para o seu lado
+        na_direita = direita if folhas == 1 else i >= folhas / 2
+        if p.get("puxador", True):
+            px = x0 + 0.06 if na_direita else x1 - 0.06
+            folha.append((caixa(px - 0.015, 1.00, z1, px + 0.015, 1.12, z1 + 0.045), "ferragem"))
+            folha.append((caixa(px - 0.015, 1.00, z0 - 0.045, px + 0.015, 1.12, z0), "ferragem"))
+        if modelo == "de correr":
+            # com várias folhas, as pares ficam e as ímpares passam por cima da vizinha
+            rumo = (1 if na_direita else -1) if folhas == 1 else (-1 if i % 2 else 0)
+            passo = (x1 - x0) * min(graus, 90.0) / 90.0 * rumo
+            folha = [([[(x + passo, y, z) for x, y, z in f] for f in faces], cor) for faces, cor in folha]
+        elif graus:
+            hx, ang = (x1, -graus) if na_direita else (x0, graus)
+            folha = [(_girar_y(faces, hx, z1, ang), cor) for faces, cor in folha]
+        pecas += folha
+    return pecas
+
+
+def janela(p):
+    w, h, t = p["largura"], p["altura"], p["espessura_parede"]
+    _positivo(largura=w, altura=h)
+    q, fundo = p.get("batente", 0.04), -t + 0.002
+    _positivo(batente=q)
+    folhas = max(1, int(p.get("folhas", 2)))
+    travessas = max(0, int(p.get("travessas", 0)))
+    modelo, graus = p.get("esquadria", "de correr"), min(max(p.get("graus", 0.0), 0.0), 90.0)
+    if w <= (2 * folhas + 2) * q or h <= (travessas + 4) * q:
+        raise ValueError("janela pequena demais para o batente, as folhas e as travessas")
+    meio = -t / 2
+    pecas = [(caixa(0, 0, fundo, q, h, -0.002), "batente"), (caixa(w - q, 0, fundo, w, h, -0.002), "batente"),
+             (caixa(q, 0, fundo, w - q, q, -0.002), "batente"), (caixa(q, h - q, fundo, w - q, h, -0.002), "batente")]
+    pecas += _guarnicao(w, h, p.get("guarnicao", 0.0), True)
+    soleira = p.get("pingadeira", 0.0)
+    if soleira > 0:
+        pecas.append((caixa(-0.02, -0.03, -0.002, w + 0.02, 0.0, soleira), "pedra"))
+    folhas = 1 if modelo == "maxim-ar" else folhas
+    vao = (w - 2 * q) / folhas
+    for i in range(folhas):
+        x0, x1 = q + i * vao, q + (i + 1) * vao
+        z = meio - (0.036 if modelo == "de correr" and i % 2 else 0.0)
+        if modelo == "fixa":
+            folha = [(caixa(x0, q, meio - 0.003, x1, h - q, meio + 0.003), "vidro")]
+            if i:
+                folha.append((caixa(x0 - q / 2, q, meio - 0.02, x0 + q / 2, h - q, meio + 0.02), "batente"))
+        else:
+            folha = _quadro(x0, q, x1, h - q, z - 0.018, z + 0.018, q)
+        for k in range(1, travessas + 1):
+            y = q + (h - 2 * q) * k / (travessas + 1)
+            folha.append((caixa(x0 + q, y - q / 4, z - 0.018, x1 - q, y + q / 4, z + 0.018), "batente"))
+        if modelo == "de correr":
+            passo = vao * graus / 90.0 * (1 if i < folhas / 2 else -1) if folhas > 1 and i % 2 else 0.0
+            folha = [([[(x + passo, y, zz) for x, y, zz in f] for f in faces], cor) for faces, cor in folha]
+        elif modelo == "de abrir" and graus:
+            na_direita = i >= folhas / 2 and folhas > 1 or folhas == 1 and p.get("sentido") == "direita"
+            hx, ang = (x1, -graus) if na_direita else (x0, graus)
+            folha = [(_girar_y(faces, hx, z + 0.018, ang), cor) for faces, cor in folha]
+        elif modelo == "maxim-ar" and graus:
+            folha = [(_tombar(faces, h - q, z + 0.018, graus), cor) for faces, cor in folha]
+        pecas += folha
+    return pecas

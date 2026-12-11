@@ -1,0 +1,754 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Ferramentas de desenho dos elementos: cliques na vista -> elementos.*"""
+from __future__ import annotations
+
+import math
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QVector3D
+
+from core import axes
+from core.grid import grid_of, snap_active
+from core.guide import Guide
+from core.history import AddGuideCommand
+from core.snap import AXIS_COLORS, POINT_SNAP_KINDS, register_snap_toggle, snap_toggle_enabled
+from tools.pushpull import PushPullTool
+from tools.base import Tool, ToolContext
+
+from . import elementos as E
+
+#: tipo -> (cliques necessários; 0 = vários, termina com Enter; instrução)
+MODOS = {
+    "parede": (0, "clique os cantos; Enter ou duplo clique termina; clicar no 1º ponto fecha"),
+    "laje": (0, "clique o contorno; Enter, duplo clique ou o 1º ponto termina"),
+    "porta": (1, "clique sobre uma parede, do lado para onde fica a face"),
+    "janela": (1, "clique sobre uma parede"),
+    "pilar": (1, "clique a posição"),
+    "viga": (2, "clique o início e o fim"),
+    "ambiente": (0, "clique dentro de um recinto fechado por paredes (ou escolha «poligonal» e clique os cantos)"),
+    "trelica": (2, "clique os dois apoios da treliça"),
+    "estacionamento": (2, "clique o início e o fim da fileira de vagas (o lado esquerdo recebe as vagas)"),
+    "telhado": (2, "clique dois cantos opostos"),
+    "escada": (2, "clique o pé da escada e a direção da subida"),
+    "objeto": (1, "clique a posição"),
+    "moldura": (0, "clique os cantos das faces das paredes; Enter termina; clicar no 1º ponto fecha"),
+    "cortina": (0, "clique os pontos da parede cortina; Enter termina; clicar no 1º ponto fecha"),
+    "janela_canto": (1, "clique sobre uma parede, perto do canto onde ela encontra outra"),
+    "membrana": (0, "clique o contorno; Enter, duplo clique ou o 1º ponto termina"),
+    "malha": (0, "clique os pontos do terreno (a cota vem da barra, ou da altura clicada no 3D); Enter termina"),
+    "morph": (0, "clique o contorno do volume; Enter, duplo clique ou o 1º ponto termina"),
+    "massa": (0, "clique o contorno da massa; Enter, duplo clique ou o 1º ponto termina"),
+    "subregiao": (0, "clique o contorno da subregião sobre a malha do terreno; Enter termina"),
+    "divisa": (0, "clique os vértices do lote; Enter termina; clicar no 1º ponto fecha"),
+    "guarda": (0, "clique os pontos do guarda-corpo; Enter termina; clicar no 1º ponto fecha"),
+}
+#: ferramentas em que o trecho é uma direção: valem o ímã de eixo e o modo ortogonal
+DIRECIONAIS = ("parede", "laje", "viga", "escada", "moldura", "guarda", "cortina")
+#: clicados na própria parede
+VAOS = (*E.VAOS, "janela_canto")
+#: cada ponto pode ter a sua altura
+INCLINAVEIS = ("parede", "viga", "guarda", "malha")
+#: capturas sem altura própria: o ponto fica na altura do anterior
+NIVELADAS = ("none", "on_face", "grid", "axis", "axis_inference", "alinhado", "paralelo")
+CAPTURA_PX = 12
+#: métodos de geometria da barra, o primeiro é o padrão
+_LINEARES = ("poligonal", "retangular", "retangular rotacionado")
+METODOS = {"parede": _LINEARES, "laje": _LINEARES, "viga": _LINEARES,
+           "pilar": ("simples", "dois cliques", "rotacionado"),
+           "telhado": ("retangular", "retangular rotacionado", "poligonal"),
+           "moldura": ("por ambiente", "encadeada", "retangular"),
+           "guarda": ("encadeada", "retangular", "contorno da laje"),
+           "cortina": _LINEARES, "membrana": _LINEARES, "morph": _LINEARES, "massa": _LINEARES,
+           "subregiao": _LINEARES, "divisa": _LINEARES, "ambiente": ("por ambiente", "poligonal")}
+_CLIQUES = {"retangular": 2, "retangular rotacionado": 3, "dois cliques": 2, "rotacionado": 2}
+
+
+def retangulo(a, b, c=None):
+    """Os 4 cantos, no sentido horário (a face externa da parede fica à esquerda do traçado).
+
+    Com ``c`` o retângulo é rotacionado: ``a``-``b`` é um lado e ``c`` dá a largura.
+    """
+    if c is None:
+        x0, x1 = sorted((a[0], b[0]))
+        y0, y1 = sorted((a[1], b[1]))
+        cantos = [(x0, y0), (x0, y1), (x1, y1), (x1, y0)]
+    else:
+        ex, ey = b[0] - a[0], b[1] - a[1]
+        comp = math.hypot(ex, ey) or 1.0
+        nx, ny = -ey / comp, ex / comp
+        w = (c[0] - a[0]) * nx + (c[1] - a[1]) * ny
+        cantos = [tuple(a), tuple(b), (b[0] + nx * w, b[1] + ny * w), (a[0] + nx * w, a[1] + ny * w)]
+    area = sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(cantos, cantos[1:] + cantos[:1]))
+    if area > 0:
+        cantos = [cantos[0]] + cantos[:0:-1]
+    return [list(p) for p in cantos]
+#: pontos livres do cursor, que a grade pode levar para um cruzamento
+LIVRES = ("none", "on_face", "axis_inference", "grid")
+#: capturas que são um ponto do modelo: valem mais que grade, esquadro e eixo
+PONTOS = POINT_SNAP_KINDS | {"perpendicular_foot", "face_center"}
+register_snap_toggle("perpendicular", "Perpendicular", ("perpendicular_foot",),
+                     "Pé da perpendicular em arestas e linhas auxiliares, em qualquer direção.")
+register_snap_toggle("eixo_parede", "Eixo de parede", (), "Captura pontas e eixos das paredes do ArchBIM.")
+
+
+def ortogonal(a, p):
+    """``p`` levado para a horizontal ou a vertical de ``a``, o que estiver mais perto."""
+    return (p[0], a[1]) if abs(p[0] - a[0]) >= abs(p[1] - a[1]) else (a[0], p[1])
+
+
+def trechos_de_eixo(cena):
+    """Os trechos de eixo das paredes visíveis, em coordenadas do mundo (x, y)."""
+    saida = []
+    for g, d in E.todos(cena):
+        if d["tipo"] != "parede" or g.hidden:
+            continue
+        pts = [g.xform.map(QVector3D(x, y, d["z"])) for x, y in E.eixo(d)]
+        if d.get("fechada"):
+            pts.append(pts[0])
+        saida += [((a.x(), a.y()), (b.x(), b.y())) for a, b in zip(pts, pts[1:])]
+    return saida
+
+
+def capturar_eixo(trechos, p, tolerancia, de=None):
+    """O ponto de eixo perto de ``p``: primeiro uma ponta; depois o próprio eixo.
+
+    Com ``de`` (modo ortogonal) o ponto no eixo é o cruzamento com a reta
+    ``de``-``p``, para não tirar o trecho do esquadro.
+    """
+    pontas = [q for t in trechos for q in t if math.dist(q, p) <= tolerancia
+              and (de is None or min(abs(q[0] - p[0]), abs(q[1] - p[1])) < 1e-6)]
+    if pontas:
+        return min(pontas, key=lambda q: math.dist(q, p))
+    achados = []
+    for a, b in trechos:
+        ex, ey = b[0] - a[0], b[1] - a[1]
+        if de is None:
+            k = ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / ((ex * ex + ey * ey) or 1)
+        else:
+            dx, dy = p[0] - de[0], p[1] - de[1]
+            det = dx * ey - dy * ex
+            if abs(det) < 1e-9:
+                continue
+            k = (dx * (de[1] - a[1]) - dy * (de[0] - a[0])) / det
+        if -1e-6 <= k <= 1 + 1e-6:
+            q = (a[0] + k * ex, a[1] + k * ey)
+            if math.dist(q, p) <= tolerancia:
+                achados.append(q)
+    return min(achados, key=lambda q: math.dist(q, p)) if achados else None
+
+
+def pontos_de_elementos(cena):
+    """Cantos de paredes e lajes e posições de pilares visíveis, em coordenadas do mundo."""
+    saida = []
+    for g, d in E.todos(cena):
+        if g.hidden or d["tipo"] not in ("parede", "laje", "pilar"):
+            continue
+        pts = [d["ponto"]] if d["tipo"] == "pilar" else list(d["pontos"])
+        if d["tipo"] == "parede":
+            pts += E.eixo(d)
+        saida += [g.xform.map(QVector3D(x, y, d["z"])) for x, y in pts]
+    return saida
+
+
+def vista_de_topo(viewport) -> bool:
+    """Em planta o clique num canto pode cair no topo da parede: ali vale a cota do pavimento."""
+    camera = getattr(viewport, "camera", None)
+    return camera is None or abs(math.sin(camera.pitch)) > 0.999
+
+
+def grade(cena, p, kind, eixo=None):
+    """A grade da base só encaixa na cota zero; aqui vale em qualquer pavimento.
+
+    Com o ímã de eixo (``kind="axis"``) só anda a coordenada ao longo do eixo.
+    """
+    if kind not in (*LIVRES, "axis") or not snap_active(cena):
+        return p
+    passo = grid_of(cena)["spacing"]
+    x, y = (round(v / passo) * passo for v in p)
+    if kind == "axis":
+        return (x, p[1]) if eixo == "x" else (p[0], y) if eixo == "y" else p
+    return (x, y)
+
+
+class FerramentaBIM(Tool):
+    uses_snap = True
+    vcb_label = "Comprimento"
+    wireframe_color = (0.05, 0.35, 0.75, 1.0)
+
+    def __init__(self, tipo, janela, parametros: dict) -> None:
+        self.tipo = tipo
+        self.janela = janela
+        self.parametros = parametros          # o mesmo dict que a caixa de informações edita
+        self.name = E.TIPOS[tipo][0]
+        self.pontos: list = []
+        self.cursor = None
+        self.nivel = None      # altura do 1º ponto, quando ele é um ponto do modelo fora do pavimento
+        self.alturas, self.cursor_z = [], None      # altura de cada ponto; altura sob o cursor
+
+    # ---- ciclo -----------------------------------------------------------
+    def on_activate(self, viewport) -> None:
+        self._limpar()
+        dica = MODOS["laje"][1] if self.tipo == "telhado" and self.metodo == "poligonal" else {
+            "retangular": "clique dois cantos opostos", "dois cliques": "clique dois cantos da seção",
+            "por ambiente": "clique dentro do ambiente", "contorno da laje": "clique sobre a laje",
+                "retangular rotacionado": "clique um lado (2 pontos) e a largura",
+            "rotacionado": "clique a posição e a direção"}.get(self.metodo, MODOS[self.tipo][1])
+        viewport.flash_status(f"{self.name}: {dica}", 8000)
+
+    @property
+    def metodo(self):
+        opcoes = METODOS.get(self.tipo)
+        if not opcoes:
+            return None
+        escolhido = self.parametros.get("metodo")
+        return escolhido if escolhido in opcoes else opcoes[0]
+
+    @property
+    def cliques(self):
+        """Cliques que fecham o elemento; 0 = vários, até Enter."""
+        if self.metodo in ("por ambiente", "contorno da laje"):
+            return 1
+        return 0 if self.tipo == "telhado" and self.metodo == "poligonal" else MODOS[self.tipo][0]
+
+    @property
+    def diagonal_span(self):
+        """No retângulo o 2º clique é o canto oposto: o traço é uma diagonal."""
+        return self.metodo in ("retangular", "dois cliques")
+
+    def on_deactivate(self, viewport) -> None:
+        self._limpar()
+
+    def on_cancel(self, viewport) -> None:
+        self._limpar()
+        viewport.update()
+
+    def _limpar(self):
+        self.pontos, self.cursor, self.nivel = [], None, None
+        self.alturas, self.cursor_z = [], None
+
+    @property
+    def start_point(self):
+        return QVector3D(self.pontos[-1][0], self.pontos[-1][1], self._z(-1)) if self.pontos else None
+
+    def _z(self, i):
+        return self.alturas[i] if self.alturas else self._cota()
+
+    def _altura_sob(self, ctx):
+        """Altura do ponto sob o cursor: a do ponto capturado (vista 3D) ou a do ponto anterior."""
+        kind = ctx.snap.kind if ctx.snap is not None else "none"
+        if self.tipo in INCLINAVEIS and kind not in NIVELADAS and not vista_de_topo(ctx.viewport):
+            return ctx.world.z()
+        return self._z(-1)
+
+    def _cota(self):
+        if self.nivel is not None:
+            return self.nivel
+        piso = E.pavimento(self.janela.viewport.scene)
+        if self.tipo == "telhado":      # o plano do telhado é o topo da parede, não o chão
+            return piso["cota"] + (self.parametros.get("base") or piso["altura"])
+        return piso["cota"]
+
+    def _nivelar(self, ctx):
+        """No 1º clique, o plano de trabalho acompanha o ponto do modelo clicado (vista 3D)."""
+        if self.pontos or self.tipo == "moldura":       # rodapé e rodateto seguem o piso do pavimento
+            return
+        kind = ctx.snap.kind if ctx.snap is not None else "none"
+        z = ctx.world.z()
+        if self.tipo == "telhado":      # um canto no piso ou na laje não é o apoio do telhado
+            piso = E.pavimento(self.janela.viewport.scene)["cota"] if self.janela.viewport is not None else 0.0
+            ponto = kind in PONTOS and z > piso + 1.0
+        else:
+            ponto = kind in PONTOS or (self.tipo == "laje" and kind == "on_face" and self._face_horizontal(ctx))
+        self.nivel = z if ponto and not vista_de_topo(ctx.viewport) else None
+
+    @staticmethod
+    def _face_horizontal(ctx):
+        """A face sob o cursor é plana na horizontal (topo de parede, laje, chão)?"""
+        escolher = getattr(ctx.viewport, "pick_face_placement", None)
+        if escolher is None:
+            return False
+        face, lugar = escolher(ctx.screen.x(), ctx.screen.y())
+        if face is None:
+            return False
+        from core.snap import face_plane_world
+        normal = face_plane_world(face, getattr(lugar, "xform", None))[1]
+        return abs(normal.normalized().z()) > 0.94
+
+    def magnet_off_plane(self):
+        """Só parede e viga, em 3D, podem subir ou descer (ímã de Z e ângulos verticais)."""
+        return self.tipo in INCLINAVEIS and not vista_de_topo(self.janela.viewport)
+
+    def drag_plane(self, viewport):
+        if self.tipo in VAOS:               # porta e janela se clicam na própria parede
+            return None
+        return QVector3D(0, 0, self._z(-1)), QVector3D(0, 0, 1)
+
+    @property
+    def magnetic_axis_deg(self):
+        """Ímã dos eixos X/Y da base (o mesmo da ferramenta Linha, um pouco mais largo)."""
+        return 5.0 if self.tipo in DIRECIONAIS and not self.diagonal_span else None
+
+    @property
+    def ortho(self):
+        casca = getattr(self.janela, "_casca", None)
+        return bool(self.tipo in DIRECIONAIS and not self.diagonal_span and getattr(casca, "orto", False))
+
+    @property
+    def alignment_points(self):
+        """Para a base mostrar o alinhamento: os pontos já clicados e os dos elementos do modelo."""
+        if self.tipo in VAOS or self.tipo == "objeto":
+            return None
+        return lambda cena: ([QVector3D(x, y, z) for (x, y), z in zip(self.pontos, self.alturas)]
+                             + pontos_de_elementos(cena))
+
+    @property
+    def parallel_segments(self):
+        """Trechos que servem de referência de paralelismo: eixos das paredes e o traçado atual."""
+        poligono = self.tipo == "telhado" and self.metodo == "poligonal"
+        if not (poligono or self.tipo in DIRECIONAIS and not self.diagonal_span):
+            return None
+
+        def trechos(cena, z):
+            meus = list(zip(self.pontos, self.pontos[1:]))
+            return [(QVector3D(a[0], a[1], z), QVector3D(b[0], b[1], z)) for a, b in trechos_de_eixo(cena) + meus]
+        return trechos
+
+    # ---- entrada ---------------------------------------------------------
+    def _tolerancia(self, viewport, ponto) -> float:
+        """CAPTURA_PX em metros, na altura do ponto."""
+        projetar = getattr(viewport, "_world_to_pixel", None)
+        if projetar is not None:
+            a, b = projetar(ponto), projetar(ponto + QVector3D(0.25, 0.25, 0))
+            if a is not None and b is not None and math.dist(a[:2], b[:2]) > 1e-6:
+                return CAPTURA_PX * 0.3536 / math.dist(a[:2], b[:2])
+        return 0.15
+
+    def _ajustar(self, ctx):
+        """Ponto do cursor com o modo ortogonal e a captura de eixos de parede."""
+        p = (ctx.world.x(), ctx.world.y())
+        if self.tipo in VAOS or self.tipo == "objeto":
+            return p
+        casca = getattr(self.janela, "_casca", None)
+        de = (self.pontos[-1] if self.pontos and self.tipo in DIRECIONAIS and not self.diagonal_span
+              and getattr(casca, "orto", False) else None)
+        kind = ctx.snap.kind if ctx.snap is not None else "none"
+        if self.tipo == "telhado" and kind == "on_face" and not vista_de_topo(ctx.viewport):
+            # uma face de outro nível (laje, chão) está sob o cursor: o ponto vai para o plano do telhado
+            acerto = ctx.viewport._ray_hit_plane((ctx.screen.x(), ctx.screen.y()),
+                                                 (QVector3D(0, 0, self._z(-1)), QVector3D(0, 0, 1)))
+            if acerto is not None:
+                p = (acerto.x(), acerto.y())
+        # um canto ou meio de aresta já capturado pela base vale mais que o esquadro
+        if kind in PONTOS or kind in ("alinhado", "paralelo"):
+            return p
+        if kind == "polar" and self.pontos and abs(ctx.world.z() - self._z(-1)) > 1e-6:
+            return p                      # ângulo vertical: nada pode tirar o ponto da linha
+        p = grade(ctx.viewport.scene, p, kind, getattr(ctx.snap, "axis", None))
+        if de is not None:
+            p = ortogonal(de, p)
+        elif kind == "polar":
+            de = self.pontos[-1]          # a captura não pode tirar o trecho do ângulo
+        if not snap_toggle_enabled("eixo_parede") or self.tipo == "moldura":    # vai na face, não no eixo
+            return p
+        q = capturar_eixo(trechos_de_eixo(ctx.viewport.scene), p, self._tolerancia(ctx.viewport, ctx.world), de)
+        return q or p
+
+    def on_hover(self, ctx: ToolContext) -> None:
+        self.cursor = self._ajustar(ctx)
+        self.cursor_z = self._altura_sob(ctx) if self.pontos else None
+
+    def on_click(self, ctx: ToolContext) -> None:
+        if self.tipo in VAOS:
+            self._vao(ctx.viewport, ctx.world)
+        elif self.metodo == "por ambiente":
+            self._ambiente(ctx.viewport, ctx.world)
+        elif self.metodo == "contorno da laje":
+            self._na_laje(ctx.viewport, ctx.world)
+        else:
+            self.cursor = self._ajustar(ctx)
+            self._nivelar(ctx)
+            self._ponto(ctx.viewport, self.cursor, self._altura_sob(ctx) if self.pontos else None)
+
+    def on_double_click(self, ctx: ToolContext) -> None:
+        if self.cliques == 0:
+            self.terminar(ctx.viewport)
+        else:
+            self.on_click(ctx)
+
+    def on_key(self, viewport, key, modifiers) -> bool:
+        if key in (Qt.Key_Return, Qt.Key_Enter) and self.pontos and self.cliques == 0 \
+                and not getattr(viewport, "_value_buffer", ""):
+            self.terminar(viewport)
+            return True
+        return False
+
+    def on_value(self, viewport, value: float) -> bool:
+        if not (self.pontos and self.cursor and value > 0) or self.metodo not in (None, "poligonal", "encadeada"):
+            return False
+        a, za = self.pontos[-1], self._z(-1)
+        dx, dy = self.cursor[0] - a[0], self.cursor[1] - a[1]
+        dz = (self.cursor_z if self.cursor_z is not None else za) - za
+        d = math.sqrt(dx * dx + dy * dy + dz * dz)      # o valor digitado é o comprimento real
+        if math.hypot(dx, dy) < 1e-9:
+            return False
+        self._ponto(viewport, (a[0] + dx / d * value, a[1] + dy / d * value), za + dz / d * value)
+        return True
+
+    def _ponto(self, viewport, p, z=None):
+        n = self.cliques
+        if self.metodo in _CLIQUES:
+            return self._ponto_de_forma(viewport, p)
+        if n == 0 and len(self.pontos) >= 3 and math.dist(p, self.pontos[0]) < 0.05:
+            self.terminar(viewport, fechar=True)
+            return
+        if self.pontos and math.dist(p, self.pontos[-1]) < 1e-3:
+            return
+        z = float(self._cota() if z is None else z)
+        if self.tipo == "malha" and vista_de_topo(viewport):        # na planta a cota vem da barra
+            z = self._cota() + float(self.parametros.get("cota_ponto") or 0.0)
+        self.pontos.append([float(p[0]), float(p[1])])
+        self.alturas.append(z)
+        if n and len(self.pontos) == n:
+            onde = {"ponto": self.pontos[0]} if self.tipo in ("pilar", "objeto") else {"pontos": list(self.pontos)}
+            if self.tipo == "viga":             # poligonal: a próxima viga começa onde esta acabou
+                fim, altura, nivel = self.pontos[-1], self.alturas[-1], self.nivel
+                self._criar(viewport, onde)
+                self.pontos, self.alturas = [fim], [altura]
+                self.nivel = None if nivel is None else altura
+            else:
+                self._criar(viewport, onde)
+        viewport.update()
+
+    def _ponto_de_forma(self, viewport, p):
+        """Retângulos e os métodos de pilar: junta os cliques e cria de uma vez."""
+        if self.pontos and math.dist(p, self.pontos[-1]) < 1e-3:
+            return
+        self.pontos.append([float(p[0]), float(p[1])])
+        self.alturas.append(float(self._cota()))
+        if len(self.pontos) < _CLIQUES[self.metodo]:
+            viewport.update()
+            return
+        a, b = self.pontos[0], self.pontos[1]
+        if self.metodo == "dois cliques":
+            self._criar(viewport, {"ponto": [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
+                                   "largura": abs(b[0] - a[0]), "profundidade": abs(b[1] - a[1]), "angulo": 0.0})
+        elif self.metodo == "rotacionado":
+            self._criar(viewport, {"ponto": a, "angulo": math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))})
+        elif self.tipo == "telhado":
+            self._telhado_retangular(viewport)
+        elif self.tipo == "guarda":
+            self._criar(viewport, {"pontos": retangulo(*self.pontos), "fechada": True})
+        elif self.tipo == "moldura":                    # no sentido anti-horário: o perfil fica por dentro
+            cantos = retangulo(*self.pontos)
+            self._criar(viewport, {"pontos": cantos[:1] + cantos[:0:-1], "fechada": True, "face": "esquerda"})
+        else:
+            cantos = retangulo(*self.pontos)
+            if min(math.dist(u, v) for u, v in zip(cantos, cantos[1:])) < 1e-3:
+                viewport.flash_status(f"{self.name}: o retângulo precisa de largura e comprimento", 5000)
+                self._limpar()
+            elif self.tipo == "viga":
+                self._criar(viewport, [{"pontos": [u, v]} for u, v in zip(cantos, cantos[1:] + cantos[:1])])
+            else:
+                self._criar(viewport, {"pontos": cantos, **({"fechada": True} if self.tipo in ("parede", "cortina") else {})})
+        viewport.update()
+
+    def _telhado_retangular(self, viewport):
+        """Dois cantos opostos, ou um lado e a largura: o telhado guarda o retângulo e o ângulo."""
+        a, b = self.pontos[0], self.pontos[1]
+        angulo = 0.0
+        if self.metodo == "retangular rotacionado":
+            comp = math.dist(a, b)
+            ux, uy = (b[0] - a[0]) / comp, (b[1] - a[1]) / comp
+            c = self.pontos[2]
+            largura = (c[0] - a[0]) * -uy + (c[1] - a[1]) * ux
+            angulo = math.degrees(math.atan2(uy, ux))
+            b = [a[0] + comp, a[1] + largura]
+        self._criar(viewport, {"pontos": [list(a), list(b)], "angulo": angulo})
+
+    def terminar(self, viewport, fechar=False):
+        minimo = 3 if self.tipo in ("laje", "telhado", "membrana", "malha", "morph", "massa", "subregiao", "ambiente") or fechar else 2
+        if len(self.pontos) >= minimo:
+            onde = {"pontos": list(self.pontos)}
+            if self.tipo in ("parede", "moldura", "guarda", "cortina", "divisa"):
+                onde["fechada"] = fechar
+            self._criar(viewport, onde)
+        else:
+            self._limpar()
+        viewport.update()
+
+    def _criar(self, viewport, onde):
+        try:
+            extra = {k: v for k, v in self.parametros.items() if v is not None and k not in ("fechada", "metodo")}
+            poligonal = self.metodo in (None, "poligonal", "encadeada")
+            sobe = [z - self.alturas[0] for z in self.alturas] if poligonal else []
+            if self.tipo in INCLINAVEIS and any(abs(v) > 1e-6 for v in sobe):
+                extra["cotas"] = sobe
+            if self.nivel is not None:
+                piso = E.pavimento(viewport.scene)
+                # viga se mede pelo topo e telhado pela base: o ponto clicado é essa altura
+                chave = {"viga": "topo", "telhado": "base"}.get(self.tipo)
+                desloca = 0.0 if chave is None else extra.get(chave, piso["altura"])
+                extra["z"] = self.nivel - desloca
+            if self.tipo == "malha":              # as cotas são relativas ao 1º ponto, que é a cota de «z»
+                extra["z"] = self.alturas[0]
+            if isinstance(onde, list):
+                E.criar_varios(viewport.scene, viewport.history, self.tipo, [{**extra, **o} for o in onde])
+            else:
+                E.criar(viewport.scene, viewport.history, self.tipo, **{**extra, **onde})
+        except ValueError as erro:
+            viewport.flash_status(f"{self.name}: {erro}", 6000)
+        self._limpar()
+
+    def _ambiente(self, viewport, ponto):
+        extra = {k: v for k, v in self.parametros.items() if v is not None and k not in ("fechada", "metodo", "face")}
+        if self.tipo == "ambiente":
+            try:
+                E.criar_ambiente_em(viewport.scene, viewport.history, (ponto.x(), ponto.y()), **extra)
+            except ValueError as erro:
+                viewport.flash_status(f"{self.name}: {erro}", 6000)
+            viewport.update()
+            return
+        try:
+            if not E.molduras_nos_ambientes(viewport.scene, viewport.history, (ponto.x(), ponto.y()), **extra):
+                viewport.flash_status(f"{self.name}: este ambiente já tem um igual", 5000)
+        except ValueError as erro:
+            viewport.flash_status(f"{self.name}: {erro}", 6000)
+        viewport.update()
+
+    def _na_laje(self, viewport, ponto):
+        extra = {k: v for k, v in self.parametros.items() if v is not None and k not in ("fechada", "metodo")}
+        try:
+            E.guarda_na_laje(viewport.scene, viewport.history, (ponto.x(), ponto.y()), **extra)
+        except ValueError as erro:
+            viewport.flash_status(f"{self.name}: {erro}", 6000)
+        viewport.update()
+
+    def _vao(self, viewport, ponto):
+        parede = E.parede_em(viewport.scene, ponto)
+        if parede is None:
+            viewport.flash_status(f"{self.name}: clique sobre uma parede do ArchBIM", 5000)
+            return
+        try:
+            if self.tipo == "janela_canto":
+                E.inserir_janela_de_canto(viewport.scene, viewport.history, parede, ponto, **self.parametros)
+            else:
+                E.inserir_vao(viewport.scene, viewport.history, self.tipo, parede, ponto, **self.parametros)
+        except ValueError as erro:
+            viewport.flash_status(f"{self.name}: {erro}", 6000)
+        viewport.update()
+
+    # ---- prévia ----------------------------------------------------------
+    def rubber_band_lines(self):
+        if not self.pontos or self.cursor is None:
+            return []
+        z = self._cota()
+        fim = self.cursor_z if self.cursor_z is not None else self._z(-1)
+        pts = [QVector3D(x, y, h) for (x, y), h in zip([*self.pontos, self.cursor], [*self.alturas, fim])]
+        if self.metodo == "retangular" or self.metodo == "retangular rotacionado" and len(self.pontos) == 2:
+            cantos = retangulo(*self.pontos, self.cursor)
+            pts = [QVector3D(x, y, z) for x, y in cantos + cantos[:1]]
+        linhas = list(zip(pts, pts[1:]))
+        if self.tipo == "moldura" and self.metodo == "encadeada":       # mostra para que lado o perfil sai
+            lado = -1 if self.parametros.get("face") == "direita" else 1
+            folga = lado * max(self.parametros.get("saliencia") or 0.0, 0.08)
+            for a, b in zip(pts, pts[1:]):
+                dx, dy = b.x() - a.x(), b.y() - a.y()
+                comp = math.hypot(dx, dy)
+                if comp > 1e-3:
+                    n = QVector3D(-dy / comp * folga, dx / comp * folga, 0)
+                    linhas.append((a + n, b + n))
+        return linhas
+
+
+def cor_do_eixo(direcao):
+    """Cor do eixo X, Y ou Z paralelo a ``direcao``; None quando é inclinada."""
+    if direcao.length() < 1e-9:
+        return None
+    u = direcao.normalized()
+    for nome in ("x", "y", "z"):
+        if abs(QVector3D.dotProduct(u, axes.axis(nome))) > 0.99999:
+            return AXIS_COLORS[nome]
+    return None
+
+
+class LinhaAuxiliar(Tool):
+    """Linha de construção infinita em qualquer direção: por dois pontos, ou X/Y/Z com um clique."""
+    uses_snap = True
+    magnetic_axis_deg = 5.0
+    NOMES = {"livre": "Linha auxiliar", "h": "Auxiliar horizontal", "v": "Auxiliar vertical", "z": "Auxiliar de prumo (Z)"}
+
+    def __init__(self, janela, modo="livre") -> None:
+        self.janela, self.modo = janela, modo
+        self.name = self.NOMES[modo]
+        self.inicio = self.cursor = None
+
+    def on_activate(self, viewport) -> None:
+        self.inicio = self.cursor = None
+        viewport.flash_status(
+            f"{self.name}: " + ("clique dois pontos da linha" if self.modo == "livre" else "clique por onde passa"), 8000)
+
+    def on_deactivate(self, viewport) -> None:
+        self.inicio = self.cursor = None
+
+    def on_cancel(self, viewport) -> None:
+        self.inicio = self.cursor = None
+        viewport.update()
+
+    @property
+    def start_point(self):
+        return self.inicio
+
+    def drag_plane(self, viewport):
+        z = self.inicio.z() if self.inicio is not None else E.pavimento(viewport.scene)["cota"]
+        return QVector3D(0, 0, z), QVector3D(0, 0, 1)
+
+    def _ponto(self, ctx):
+        kind = ctx.snap.kind if ctx.snap is not None else "none"
+        eixo = getattr(ctx.snap, "axis", None)
+        w = ctx.world
+        if kind in PONTOS or kind == "polar" or eixo == "z":
+            return QVector3D(w)                      # o ponto fica onde está, em x, y e z
+        p = grade(ctx.viewport.scene, (w.x(), w.y()), kind, eixo)
+        casca = getattr(self.janela, "_casca", None)
+        if self.inicio is not None and getattr(casca, "orto", False):
+            p = ortogonal((self.inicio.x(), self.inicio.y()), p)
+        return QVector3D(p[0], p[1], w.z())
+
+    def on_hover(self, ctx: ToolContext) -> None:
+        self.cursor = self._ponto(ctx)
+
+    def on_click(self, ctx: ToolContext) -> None:
+        p = self._ponto(ctx)
+        if self.modo != "livre":
+            guia = Guide(p, QVector3D(*{"h": (1, 0, 0), "v": (0, 1, 0), "z": (0, 0, 1)}[self.modo]))
+        elif self.inicio is None:
+            self.inicio = p
+            return
+        elif (p - self.inicio).length() < 1e-3:
+            return
+        else:
+            guia = Guide(self.inicio, p - self.inicio)
+        ctx.viewport.history.execute(AddGuideCommand(guia))
+        self.inicio = self.cursor = None
+        ctx.viewport.update()
+
+    @property
+    def wireframe_color(self):
+        cor = None
+        if self.inicio is not None and self.cursor is not None:
+            cor = cor_do_eixo(self.cursor - self.inicio)
+        return (*(cor or (0.27, 0.35, 0.47)), 1.0)
+
+    def rubber_band_lines(self):
+        if self.inicio is None or self.cursor is None:
+            return []
+        return [(self.inicio, self.cursor)]
+
+
+class PuxarArchBIM(PushPullTool):
+    """Empurrar/Puxar que, sobre uma parede do ArchBIM (sem entrar no grupo), muda a altura dela.
+
+    Com várias paredes selecionadas, todas sobem juntas. O telhado por cima recorta o que passar dele.
+    """
+
+    def __init__(self, casca) -> None:
+        super().__init__()
+        self.casca, self.paredes = casca, []
+        self._base_z, self._dz, self._ancora = 0.0, 0.0, None
+
+    def on_click(self, ctx: ToolContext) -> None:
+        if self.paredes:
+            return self._levantar(ctx.viewport, self._altura_do_cursor(ctx))
+        grupo = None if self.dragging else self._hover_group
+        if grupo is None or (E.dados(grupo) or {}).get("tipo") != "parede":
+            return super().on_click(ctx)
+        cena = ctx.viewport.scene
+        escolhidas = [g for g in cena.selection if (E.dados(g) or {}).get("tipo") == "parede"]
+        self.paredes = escolhidas if grupo in escolhidas else [grupo]
+        self._ancora, self._dz = QVector3D(ctx.world), 0.0
+        ctx.viewport.set_hover(None)
+        ctx.viewport.flash_status("Altura da parede: mova e clique, ou digite quanto sobe (negativo desce)", 8000)
+
+    def _altura_do_cursor(self, ctx):
+        """Quanto a reta vertical pela âncora subiu até o ponto mais perto do raio do cursor."""
+        origem, d = ctx.viewport._pixel_to_ray(ctx.screen.x(), ctx.screen.y())
+        if origem is None or d is None:
+            return self._dz
+        d = d.normalized()
+        w = self._ancora - origem
+        b, dw = d.z(), QVector3D.dotProduct(d, w)
+        den = 1.0 - b * b
+        return self._dz if den < 1e-6 else (b * dw - w.z()) / den
+
+    def on_hover(self, ctx: ToolContext) -> None:
+        if not self.paredes:
+            return super().on_hover(ctx)
+        self._dz = self._altura_do_cursor(ctx)
+        h = E.dados(self.paredes[0])["altura"] + self._dz
+        ctx.viewport.flash_status(f"Altura: {h:.2f} m ({self._dz:+.2f})", 4000)
+        ctx.viewport.update()
+
+    def on_double_click(self, ctx: ToolContext) -> None:
+        if not self.paredes:
+            super().on_double_click(ctx)
+
+    def on_release(self, viewport) -> None:
+        if not self.paredes:
+            super().on_release(viewport)
+
+    def on_value(self, viewport, value) -> bool:
+        if not self.paredes:
+            return super().on_value(viewport, value)
+        self._levantar(viewport, float(value))
+        return True
+
+    def on_cancel(self, viewport) -> None:
+        self.paredes = []
+        super().on_cancel(viewport)
+
+    def on_deactivate(self, viewport) -> None:
+        self.paredes = []
+        super().on_deactivate(viewport)
+
+    def rubber_band_lines(self):
+        if not self.paredes:
+            return super().rubber_band_lines()
+        linhas = []
+        for g in self.paredes:
+            d = E.dados(g)
+            z = d["z"] + d.get("elevacao", 0.0) + d["altura"] + self._dz
+            m = g.xform
+            pts = [m.map(QVector3D(x, y, z)) for x, y in E.eixo(d)]
+            if d.get("fechada"):
+                pts.append(pts[0])
+            linhas += list(zip(pts, pts[1:]))
+        return linhas
+
+    def _levantar(self, viewport, dz):
+        paredes, self.paredes = self.paredes, []
+        if abs(dz) < 0.005:
+            return
+        erros = self.casca.levantar_paredes(paredes, dz)
+        viewport.flash_status("\n".join(erros) if erros else f"{len(paredes)} parede(s): altura {dz:+.2f} m", 6000)
+        viewport.update()
+
+
+class CentroDaMatriz(Tool):
+    """Um clique escolhe o centro da matriz polar ou radial."""
+
+    def __init__(self, ao_clicar) -> None:
+        self.ao_clicar = ao_clicar
+
+    def on_activate(self, viewport) -> None:
+        pass
+
+    def on_deactivate(self, viewport) -> None:
+        pass
+
+    def on_hover(self, ctx: ToolContext) -> None:
+        ctx.viewport.update()
+
+    def on_click(self, ctx: ToolContext) -> None:
+        centro = QVector3D(ctx.world)
+        ctx.viewport.set_active_tool(None)
+        self.ao_clicar(centro)

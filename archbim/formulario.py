@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Campos dos parâmetros: usados na caixa do topo e na janela «Todos os parâmetros»."""
+from __future__ import annotations
+
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+                               QFormLayout, QLineEdit, QScrollArea, QSpinBox, QStyle, QVBoxLayout, QWidget)
+
+from . import elementos as E
+
+ROTULOS = {
+    "material": "Material", "degraus_leque": "Degraus no leque (0 = automático)",
+    "tipo_escada": "Tipo", "modelo_guarda": "Modelo do guarda-corpo", "numero_degraus": "Nº de degraus (0 = automático)",
+    "patamar_apos": "Degraus antes do patamar (0 = metade)", "patamar": "Comprimento do patamar (0 = largura)",
+    "lado_curva": "Vira para a", "vao_central": "Vão central (escada em U)", "raio_interno": "Raio do pilar central",
+    "angulo_total": "Giro total ° (caracol)", "bocel": "Bocel (avanço do piso)", "espessura_laje": "Espessura da laje",
+    "apoio": "Apoio (degraus vazados)", "longarina_largura": "Longarina: largura", "longarina_altura": "Longarina: altura",
+    "uso": "Uso", "fechamento": "Fechamento", "acabamento": "Acabamento",
+    "espacamento_montantes": "Montantes a cada (máx.)", "montante": "Montante: lado", "balaustre": "Balaústre: lado",
+    "vao_balaustre": "Vão entre balaústres (máx.)", "barras": "Nº de barras", "barra": "Barra: lado",
+    "folga_base": "Folga da base", "vidro_espessura": "Vidro: espessura", "afastamento": "Corrimão: afastamento da parede",
+    "modelo": "Modelo", "altura_perfil": "Altura do perfil", "saliencia": "Saliência", "face": "Lado",
+    "teto": "Altura do teto", "interromper": "Interromper nos vãos",
+    "espessura": "Espessura", "altura": "Altura", "fechada": "Fechada", "largura": "Largura", "peitoril": "Peitoril",
+    "folhas": "Folhas", "secao": "Seção", "profundidade": "Profundidade", "alma": "Alma / parede do tubo",
+    "mesa": "Mesa do perfil", "angulo": "Ângulo °", "topo": "Topo", "nivel": "Nível", "forma": "Forma",
+    "inclinacao": "Inclinação °", "beiral": "Beiral", "base": "Base", "piso": "Piso do degrau",
+    "referencia": "Linha de referência", "elevacao": "Elevação da base", "abertura": "Abertura",
+    "sentido": "Dobradiça", "graus": "Aberta (graus)", "batente": "Batente", "espessura_folha": "Espessura da folha",
+    "guarnicao": "Guarnição", "bandeira": "Bandeira (altura)", "visor": "Visor de vidro", "puxador": "Puxador",
+    "esquadria": "Esquadria", "travessas": "Travessas", "pingadeira": "Pingadeira (avanço)", "chapa": "Chapa de base",
+    "cumeeira": "Cumeeira", "espelho_max": "Espelho máximo", "degraus": "Degraus",
+    "espessura_degrau": "Espessura do degrau", "guarda_corpo": "Guarda-corpo", "altura_guarda": "Altura do guarda-corpo",
+    "peca": "Peça", "nome": "Nome", "cor": "Cor", "comprimento": "Comprimento", "desnivel": "Desnível (fim − início)", "x": "Posição X", "y": "Posição Y",
+    "posicao": "Centro a partir do início", "inverter_face": "Inverter a face", "camada": "Camada",
+    "reforma": "Reforma", "estrutura": "Estrutura", "composicao": "Composição", "perfil": "Perfil",
+    "forma_topo": "Topo", "altura_pico": "Altura do pico", "plano": "Plano de referência",
+    "unir": "Unir com outros telhados", "inclinacoes": "Inclinação por lado (ex.: 1=30; 3=45)", "empenas": "Lados em empena (planta irregular, ex.: 2,4)", "montagem": "Montagem", "telha": "Telha", "tesoura": "Tesoura", "telhas": "Telhas: desenho",
+    "telha_espessura": "Telha: espessura (0 = da telha)", "telha_largura": "Telha: largura útil (0 = da telha)",
+    "galga": "Galga / espaç. das ripas (0 = da telha)", "ripas": "Ripas", "ripa_largura": "Ripa: largura",
+    "ripa_altura": "Ripa: espessura", "caibros": "Caibros", "caibro_largura": "Caibro: largura",
+    "caibro_altura": "Caibro: altura", "caibro_espacamento": "Caibro: espaçamento máximo", "tercas": "Terças e cumeeira",
+    "terca_largura": "Terça: largura", "terca_altura": "Terça: altura", "terca_espacamento": "Terça: espaçamento máximo",
+    "cumeeira_largura": "Cumeeira: largura", "cumeeira_altura": "Cumeeira: altura",
+    "tesoura_largura": "Tesoura: largura da peça", "tesoura_altura": "Tesoura: altura da peça",
+    "tesoura_espacamento": "Tesoura: espaçamento máximo",
+    "painel_largura": "Painel: largura máxima", "travessa_espacamento": "Travessas a cada (0 = sem)",
+    "montante_largura": "Montante: largura", "montante_profundidade": "Montante: profundidade",
+    "travessa_altura": "Travessa: altura", "largura_b": "Largura na outra parede", "curvatura": "Curvatura",
+    "flecha": "Flecha (altura do arco)", "direcao": "Direção °", "modo": "Modo", "fundo": "Fundo abaixo do ponto mais baixo",
+    "camadas": "Camadas (ex.: solo 0.3; aterro 1.2; rocha)", "cota_ponto": "Cota dos próximos pontos (planta)",
+    "cotas_texto": "Cota de cada ponto (separadas por ;)", "escala_topo": "Escala do topo (0 = pirâmide)",
+    "giro_topo": "Giro do topo °", "andares": "Andares da massa", "camada": "Material (grama, areia, brita, asfalto...)",
+    "passo": "Detalhe máximo da malha", "recuo": "Recuo (afastamento da divisa)", "area_m2": "Área (calculada)",
+    "perimetro_m": "Perímetro (calculado)", "largura_vaga": "Largura da vaga", "comprimento_vaga": "Comprimento da vaga",
+    "angulo_vaga": "Ângulo da vaga ° (0 = paralela)", "pcd": "Vagas PCD (no início)", "largura_pcd": "Largura da vaga PCD",
+    "numero": "Número", "piso": "Acabamento do piso", "acab_parede": "Acabamento das paredes", "forro": "Forro",
+    "largura_linha": "Largura da linha", "sistema": "Sistema da treliça", "silhueta": "Silhueta da treliça",
+    "altura_apoio": "Altura nos apoios", "paineis": "Painéis", "banzo_largura": "Banzo: largura (fora do plano)",
+    "banzo_altura": "Banzo: altura (no plano)", "montante_largura": "Montante: largura", "montante_altura": "Montante: altura",
+    "diagonal_largura": "Diagonal: largura", "diagonal_altura": "Diagonal: altura",
+    "removidos_texto": "Barras removidas (números; ver Editar treliça)", "nos_texto": "Nós deslocados (nó: ds, dz; ...)",
+ "quantidade": "Quantidade de vagas (0 = as que cabem)",
+}
+INTEIROS = {"folhas": (1, 8), "travessas": (0, 8), "numero_degraus": (0, 200), "patamar_apos": (0, 200), "degraus_leque": (0, 20),
+            "barras": (1, 20), "andares": (1, 200), "quantidade": (0, 500), "pcd": (0, 500), "paineis": (2, 40)}
+#: nome mostrado, quando é diferente do valor gravado
+NOMES = {"referencia": {"eixo": "centralizada", "face esquerda": "externa", "face direita": "interna"},
+         "reforma": {"existente": "existente", "demolir": "a demolir", "novo": "novo"}}
+
+
+def opcoes(chave, tipo=None):
+    """Os valores possíveis; composição e estrutura dependem do tipo."""
+    if chave == "composicao":
+        return tuple(E.G.COMPOSICOES.get(tipo, E.G.COMPOSICOES["parede"]))
+    if chave == "estrutura" and tipo == "laje":
+        return E.G.ESTRUTURAS_LAJE
+    return E.ESCOLHAS.get(chave)
+
+
+def campo(chave, padrao, valor, tipo=None):
+    """(widget, ler, sinal) para um parâmetro."""
+    escolhas = opcoes(chave, tipo)
+    if escolhas:
+        c = QComboBox()
+        for item in escolhas:
+            c.addItem(NOMES.get(chave, {}).get(item, item), item)
+        c.setCurrentIndex(max(c.findData(valor), 0))
+        return c, c.currentData, c.currentIndexChanged
+    if isinstance(padrao, bool):
+        c = QCheckBox()
+        c.setChecked(bool(valor))
+        return c, c.isChecked, c.toggled
+    if chave in INTEIROS:
+        c = QSpinBox()
+        c.setRange(*INTEIROS[chave])
+        c.setValue(int(valor))
+        return c, c.value, c.valueChanged
+    if isinstance(padrao, str):
+        c = QLineEdit(valor or "")
+        c.setMinimumWidth(110)
+        if chave == "cor":
+            c.setPlaceholderText("padrão (#rrggbb)")
+            c.setMaxLength(7)
+            acao = c.addAction(c.style().standardIcon(QStyle.SP_DialogOpenButton), QLineEdit.TrailingPosition)
+            acao.setToolTip("Escolher a cor")
+            acao.triggered.connect(lambda: _escolher_cor(c))
+        return c, lambda: c.text().strip(), c.textChanged
+    c = QDoubleSpinBox()
+    c.setDecimals(4 if chave in ("alma", "mesa") else 3)
+    c.setRange(-1000, 1000)
+    c.setSingleStep(5 if chave in ("angulo", "graus", "inclinacao") else 0.05)
+    if valor is None:                       # segue o pavimento
+        c.setSpecialValueText("do pavimento")
+        c.setValue(c.minimum())
+    else:
+        c.setValue(valor)
+
+    def ler():
+        return None if c.specialValueText() and c.value() == c.minimum() else c.value()
+
+    return c, ler, c.valueChanged
+
+
+def _escolher_cor(linha):
+    cor = QColorDialog.getColor(QColor(linha.text() or "#c8c8c8"), linha, "Cor do elemento")
+    if cor.isValid():
+        linha.setText(cor.name())
+
+
+def parametros_de(tipo):
+    """Todos os parâmetros editáveis do tipo, com os padrões."""
+    return {**E.TIPOS[tipo][3], **E.COMUNS}
+
+
+def extras_de(d):
+    """Medidas do próprio elemento, além dos parâmetros do tipo: {chave: valor atual}."""
+    saida = {}
+    if d["tipo"] == "viga" or d["tipo"] == "parede" and len(d["pontos"]) == 2:
+        a, b = d["pontos"]
+        saida["comprimento"] = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+        z0, z1 = E.G.cotas(d)
+        saida["desnivel"] = z1 - z0
+    if d["tipo"] in ("pilar", "objeto"):
+        saida["x"], saida["y"] = d["ponto"]
+    if d["tipo"] in E.VAOS:
+        saida["posicao"], saida["inverter_face"] = d["posicao"], False
+    return saida
+
+
+class DialogoParametros(QDialog):
+    """Todos os parâmetros num formulário; ``mudancas()`` devolve só o que foi alterado."""
+
+    def __init__(self, dono, tipo, valores, titulo, extras=None):
+        super().__init__(dono)
+        self.setWindowTitle(titulo)
+        self.resize(430, 620)
+        self.leitores, self.iniciais, self.widgets = {}, {}, {}
+        pagina = QWidget()
+        form = QFormLayout(pagina)
+        lista = [(k, v, valores.get(k, v)) for k, v in parametros_de(tipo).items()]
+        lista += [(k, False if isinstance(v, bool) else 0.0, v) for k, v in (extras or {}).items()]
+        for chave, padrao, valor in lista:
+            if chave == "fechada" and extras is None:
+                continue
+            w, ler, _ = campo(chave, padrao, valor, tipo)
+            form.addRow(ROTULOS[chave] + ":", w)
+            self.widgets[chave] = w
+            self.leitores[chave], self.iniciais[chave] = ler, ler()
+        rolagem = QScrollArea()
+        rolagem.setWidgetResizable(True)
+        rolagem.setWidget(pagina)
+        botoes = QDialogButtonBox()
+        botoes.addButton("Aplicar", QDialogButtonBox.AcceptRole)
+        botoes.addButton("Cancelar", QDialogButtonBox.RejectRole)
+        botoes.accepted.connect(self.accept)
+        botoes.rejected.connect(self.reject)
+        v = QVBoxLayout(self)
+        v.addWidget(rolagem)
+        v.addWidget(botoes)
+
+    def mudancas(self):
+        return {k: f() for k, f in self.leitores.items() if f() != self.iniciais[k] and f() is not None}
