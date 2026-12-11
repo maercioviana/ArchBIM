@@ -57,7 +57,7 @@ PLANAS = ("laje", "telhado", "membrana", "morph", "massa", "subregiao", "divisa"
 CAPTURA_VERTICE_PX, CAPTURA_ARESTA_PX = 12.0, 10.0
 #: métodos de geometria da barra, o primeiro é o padrão
 _LINEARES = ("poligonal", "retangular", "retangular rotacionado")
-METODOS = {"parede": _LINEARES, "laje": _LINEARES, "viga": _LINEARES,
+METODOS = {"parede": _LINEARES, "laje": (*_LINEARES, "por paredes"), "viga": _LINEARES,
            "pilar": ("simples", "dois cliques", "rotacionado"),
            "telhado": ("retangular", "retangular rotacionado", "poligonal"),
            "moldura": ("por ambiente", "encadeada", "retangular"),
@@ -197,7 +197,9 @@ class FerramentaBIM(Tool):
             "retangular": "clique dois cantos opostos", "dois cliques": "clique dois cantos da seção",
             "por ambiente": "clique dentro do ambiente", "contorno da laje": "clique sobre a laje",
                 "retangular rotacionado": "clique um lado (2 pontos) e a largura",
-            "rotacionado": "clique a posição e a direção"}.get(self.metodo, MODOS[self.tipo][1])
+            "rotacionado": "clique a posição e a direção",
+            "por paredes": "clique as paredes do recinto (ou selecione com a Seta) e tecle Enter"}.get(
+            self.metodo, MODOS[self.tipo][1])
         viewport.flash_status(f"{self.name}: {dica}", 8000)
         self._raios = None
         if self.tipo in PLANAS and hasattr(viewport, "snap_threshold_px"):
@@ -374,7 +376,9 @@ class FerramentaBIM(Tool):
             self._cota_mostrada = z
 
     def on_click(self, ctx: ToolContext) -> None:
-        if self.tipo in VAOS:
+        if self.metodo == "por paredes":
+            self._marcar_parede(ctx.viewport, ctx.world)
+        elif self.tipo in VAOS:
             self._vao(ctx.viewport, ctx.world)
         elif self.metodo == "por ambiente":
             self._ambiente(ctx.viewport, ctx.world)
@@ -392,6 +396,11 @@ class FerramentaBIM(Tool):
             self.on_click(ctx)
 
     def on_key(self, viewport, key, modifiers) -> bool:
+        if key in (Qt.Key_Return, Qt.Key_Enter) and self.metodo == "por paredes":
+            casca = getattr(self.janela, "_casca", None)
+            if casca is not None:
+                casca.laje_por_paredes()
+            return True
         if key in (Qt.Key_Return, Qt.Key_Enter) and self.pontos and self.cliques == 0 \
                 and not getattr(viewport, "_value_buffer", ""):
             self.terminar(viewport)
@@ -529,6 +538,21 @@ class FerramentaBIM(Tool):
                 viewport.flash_status(f"{self.name}: este ambiente já tem um igual", 5000)
         except ValueError as erro:
             viewport.flash_status(f"{self.name}: {erro}", 6000)
+        viewport.update()
+
+    def _marcar_parede(self, viewport, ponto):
+        """Laje por paredes: o clique põe ou tira a parede da seleção."""
+        parede = E.parede_em(viewport.scene, ponto)
+        if parede is None:
+            viewport.flash_status(f"{self.name}: clique sobre uma parede do ArchBIM; Enter cria a laje", 5000)
+            return
+        selecao = viewport.scene.selection
+        if parede in selecao:
+            selecao.discard(parede)
+        else:
+            selecao.add(parede)
+        n = sum(1 for g in selecao if (E.dados(g) or {}).get("tipo") == "parede")
+        viewport.flash_status(f"{self.name}: {n} parede(s) selecionada(s); Enter cria a laje", 6000)
         viewport.update()
 
     def _na_laje(self, viewport, ponto):

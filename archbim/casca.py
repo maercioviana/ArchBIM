@@ -49,6 +49,7 @@ from . import modificar as MD
 from . import elementos as E
 from . import telhado as TH
 from . import ifc_importar
+from . import laje_paredes as LP
 from . import reforma
 from .ferramentas import METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
 from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, extras_de, parametros_de
@@ -747,6 +748,7 @@ class Casca:
                            ("Apagar elemento selecionado", self.apagar),
                            ("Matriz (copiar em série)…", self.abrir_matriz),
                            ("Converter em BIM…", self.converter_em_bim),
+                           ("Laje por paredes (seleção)…", self.laje_por_paredes),
                            ("Águas do telhado selecionado…", self.aguas_do_telhado),
                            ("Rodapés e rodatetos (modelos)…", lambda: self.modelos_de_moldura()),
                            ("Guarda-corpos e corrimãos (modelos)…", lambda: self.modelos_de_guarda()),
@@ -1710,6 +1712,31 @@ class Casca:
         if not dialogo.exec():
             return None
         return {chave: leitura() for chave, leitura in entradas}
+
+    def laje_por_paredes(self):
+        """As paredes selecionadas fecham um recinto: laje de piso, de teto ou as duas, no pavimento delas."""
+        paredes = [(g, E.dados(g)) for g in self.cena.selection if (E.dados(g) or {}).get("tipo") == "parede"]
+        if not paredes:
+            self._avisar("Selecione as paredes do recinto (Seta, clique ou janela de seleção) "
+                         "ou clique nelas com a ferramenta Laje, método «por paredes».")
+            return None
+        laje = self.parametros["laje"]
+        resposta = self._perguntar("Laje por paredes", [
+            ("modo", "Contorno", list(LP.CONTORNOS)), ("quais", "Criar", list(LP.QUAIS)[::-1]),
+            ("espessura", "Espessura (m)", float(laje.get("espessura") or 0.12))])
+        if resposta is None:
+            return None
+        try:
+            grupos = LP.criar(self.cena, self.historia, paredes, resposta["modo"], resposta["quais"],
+                              **{**laje, "espessura": resposta["espessura"]})
+        except ValueError as erro:
+            self._avisar(str(erro).capitalize() + ".")
+            return None
+        self.cena.selection.clear()
+        self.janela.viewport.flash_status(f"{len(grupos)} laje(s) criada(s) pelo contorno das paredes", 6000)
+        self.janela.viewport.update()
+        self.atualizar()
+        return grupos
 
     def _centro_da_selecao(self, grupos):
         caixas = [MD._caixa_do_mundo(g) for g in grupos]
