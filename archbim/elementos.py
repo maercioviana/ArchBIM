@@ -1069,6 +1069,52 @@ def parede_em(cena, ponto, folga=0.15):
     return min(achadas)[2] if achadas else None
 
 
+#: como o pilar encosta na parede (ou na borda da laje)
+ALINHAMENTOS = ("face externa", "face interna", "eixo")
+
+
+def pilar_alinhado(cena, ponto, modo, profundidade, z=0.0, tolerancia=0.5):
+    """(centro no mundo, ângulo em graus) do pilar encostado na parede ou na borda de laje mais perto do ponto.
+
+    Na parede a face externa é a esquerda do traçado (a da 1ª camada); na laje, a borda: «face externa»
+    põe a face do pilar rente à borda, por dentro; «face interna» põe o pilar do lado de fora, encostado.
+    """
+    if modo not in ALINHAMENTOS:
+        raise ValueError("alinhamento inválido")
+    x, y = ponto[0], ponto[1]
+    meia = profundidade / 2
+    parede = parede_em(cena, QVector3D(x, y, z + 0.05), folga=tolerancia)
+    if parede is not None:
+        d = dados(parede)
+        seg, s, _lado, _dist = localizar(parede, QVector3D(x, y, z))
+        a, ux, uy, comp = _local_na_parede(d, seg)
+        s = min(max(s, 0.0), comp)
+        recuo = {"face externa": d["espessura"] / 2 - meia, "face interna": meia - d["espessura"] / 2}.get(modo, 0.0)
+        m = _matriz(parede)
+        centro = m.map(QVector3D(a[0] + ux * s - uy * recuo, a[1] + uy * s + ux * recuo, 0.0))
+        direcao = m.map(QVector3D(ux, uy, 0.0)) - m.map(QVector3D(0.0, 0.0, 0.0))
+        return [centro.x(), centro.y()], math.degrees(math.atan2(direcao.y(), direcao.x()))
+    melhor = None
+    for g, d in todos(cena):
+        if d["tipo"] != "laje" or g.hidden:
+            continue
+        m = _matriz(g)
+        c = [[q.x(), q.y()] for q in (m.map(QVector3D(p[0], p[1], 0.0)) for p in d["pontos"])]
+        if M._area(c) < 0:
+            c = c[::-1]
+        for a, b in zip(c, c[1:] + c[:1]):
+            ux, uy, comp = G._direcao(a, b)
+            s = min(max((x - a[0]) * ux + (y - a[1]) * uy, 0.0), comp)
+            dist = math.hypot(a[0] + ux * s - x, a[1] + uy * s - y)
+            if dist <= tolerancia and (melhor is None or dist < melhor[0]):
+                melhor = (dist, a, ux, uy, s)
+    if melhor is None:
+        raise ValueError("clique perto de uma parede ou da borda de uma laje")
+    _dist, a, ux, uy, s = melhor
+    fora = {"face externa": -meia, "face interna": meia}.get(modo, 0.0)      # anti-horário: fora é à direita
+    return [a[0] + ux * s + uy * fora, a[1] + uy * s - ux * fora], math.degrees(math.atan2(uy, ux))
+
+
 def inserir_vao(cena, historia, tipo, parede, ponto, **extra):
     segmento, posicao, lado, _ = localizar(parede, ponto)
     d = _novo_dado(cena, tipo, {"altura": TIPOS[tipo][3]["altura"], **extra})

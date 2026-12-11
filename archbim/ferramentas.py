@@ -16,6 +16,7 @@ from tools.pushpull import PushPullTool
 from tools.base import Tool, ToolContext
 
 from . import elementos as E
+from . import geometria as G
 
 #: tipo -> (cliques necessários; 0 = vários, termina com Enter; instrução)
 MODOS = {
@@ -60,7 +61,7 @@ _LINEARES = ("poligonal", "retangular", "retangular rotacionado")
 #: furo passante na laje: o contorno desenhado vaza a laje sob ele
 FUROS = ("furo retangular", "furo poligonal", "furo circular")
 METODOS = {"parede": _LINEARES, "laje": (*_LINEARES, "por paredes", *FUROS), "viga": _LINEARES,
-           "pilar": ("simples", "dois cliques", "rotacionado"),
+           "pilar": ("simples", "dois cliques", "rotacionado", *(f"alinhado: {a}" for a in E.ALINHAMENTOS)),
            "telhado": ("retangular", "retangular rotacionado", "poligonal"),
            "moldura": ("por ambiente", "encadeada", "retangular"),
            "guarda": ("encadeada", "retangular", "contorno da laje"),
@@ -212,7 +213,8 @@ class FerramentaBIM(Tool):
             "por paredes": "clique as paredes do recinto (ou selecione com a Seta) e tecle Enter",
             "furo retangular": "furo: clique dois cantos opostos sobre a laje",
             "furo poligonal": "furo: clique o contorno sobre a laje; Enter ou o 1º ponto fecha",
-            "furo circular": "furo: clique o centro e depois a borda"}.get(
+            "furo circular": "furo: clique o centro e depois a borda",
+            **{f"alinhado: {a}": f"clique junto à parede ou à borda da laje ({a})" for a in E.ALINHAMENTOS}}.get(
             self.metodo, MODOS[self.tipo][1])
         viewport.flash_status(f"{self.name}: {dica}", 8000)
         self._raios = None
@@ -449,6 +451,13 @@ class FerramentaBIM(Tool):
         self.alturas.append(z)
         if n and len(self.pontos) == n:
             onde = {"ponto": self.pontos[0]} if self.tipo in ("pilar", "objeto") else {"pontos": list(self.pontos)}
+            if self.tipo == "pilar" and (self.metodo or "").startswith("alinhado: "):
+                try:
+                    onde = self._pilar_alinhado()
+                except ValueError as erro:
+                    viewport.flash_status(f"{self.name}: {erro}", 6000)
+                    self._limpar()
+                    return
             if self.tipo == "viga":             # poligonal: a próxima viga começa onde esta acabou
                 fim, altura, nivel = self.pontos[-1], self.alturas[-1], self.nivel
                 self._criar(viewport, onde)
@@ -541,6 +550,15 @@ class FerramentaBIM(Tool):
         except ValueError as erro:
             viewport.flash_status(f"{self.name}: {erro}", 6000)
         self._limpar()
+
+    def _pilar_alinhado(self):
+        """O clique só escolhe a parede (ou a borda da laje) e o ponto ao longo dela."""
+        padrao = E.TIPOS["pilar"][3]
+        p = {**padrao, **{k: v for k, v in self.parametros.items() if v is not None}}
+        prof = p["largura"] if p["secao"] in G.REDONDAS else p["profundidade"]
+        ponto, angulo = E.pilar_alinhado(self.janela.viewport.scene, self.pontos[0], self.metodo.split(": ", 1)[1],
+                                         prof, self.alturas[0])
+        return {"ponto": ponto, "angulo": angulo}
 
     def _furar(self, viewport, contorno):
         try:
