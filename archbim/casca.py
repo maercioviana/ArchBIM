@@ -50,6 +50,7 @@ from . import elementos as E
 from . import telhado as TH
 from . import ifc_importar
 from . import laje_paredes as LP
+from . import navegador_pranchas as NP
 from . import reforma
 from .ferramentas import FUROS, METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
 from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, extras_de, parametros_de
@@ -259,6 +260,13 @@ class Casca:
             salvar_da_base()
             self.salvar_layout()
         janela._save_window_settings = salvar_ao_fechar
+        criar_compositor = janela._ensure_composer
+
+        def compositor_com_navegador():            # o compositor nasce sob demanda: a aba entra quando ele nasce
+            compositor = criar_compositor()
+            NP.instalar(self, compositor)
+            return compositor
+        janela._ensure_composer = compositor_com_navegador
         # shortcut: consulta periódica em vez de sinais; trocar se a base ganhar um sinal de seleção.
         self.relogio = QTimer(janela)
         self.relogio.timeout.connect(self.atualizar)
@@ -2356,7 +2364,7 @@ class Casca:
         ramo("Cortes", [(f"{s.name or f'Corte {i + 1}'}  ({cortes.angulo(s):.0f}°)" if cortes.vertical(s)
                          else s.name or f"Corte {i + 1}", ("corte", s.uid), "corte")
                         for i, s in enumerate(p for p in self.cena.section_planes
-                                              if p.name not in (CORTE_PLANTA, CORTE_FORRO, elevacoes.CORTE_ELEVACAO))])
+                                              if not NP.interno(p.name))])
         ramo("Documentos", [("Compositor de pranchas", ("pranchas", None), "pranchas")])
 
     # ---- abas ----------------------------------------------------------------
@@ -2626,7 +2634,7 @@ class Casca:
 
     def _sem_corte(self):
         ativo = self.cena.active_section()
-        if ativo is not None and (ativo.name in (CORTE_PLANTA, CORTE_FORRO, elevacoes.CORTE_ELEVACAO)
+        if ativo is not None and (NP.interno(ativo.name)
                                   or (ativo.hidden and cortes.vertical(ativo))):
             self.historia.execute(SetActiveSectionCommand(None))
 

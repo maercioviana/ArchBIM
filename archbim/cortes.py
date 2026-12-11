@@ -29,7 +29,8 @@ def vertical(plano):
 
 def cortes(cena):
     """Os cortes verticais do projeto (os planos internos da planta e das elevações ficam de fora)."""
-    return [s for s in cena.section_planes if vertical(s) and s.name not in _INTERNOS]
+    return [s for s in cena.section_planes if vertical(s) and not any(
+        s.name == b or s.name.startswith(b + " · ") for b in _INTERNOS)]
 
 
 def angulo(plano):
