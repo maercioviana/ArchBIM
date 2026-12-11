@@ -12,6 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QVector3D
 from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog, QHBoxLayout, QDialog, QTabBar,
+                               QMainWindow,
                                QDialogButtonBox, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
                                QFormLayout, QListWidget, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QCheckBox, QTableWidget, QTableWidgetItem, QToolBar, QToolButton,
                                QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -247,6 +248,15 @@ class Casca:
         self.corte_aberto = None                         # uid do último corte aberto ou criado
         janela._tools["section"] = cortes.Corte(self)      # no lugar do Plano de Seção da base
         janela._tools["pushpull"] = PuxarArchBIM(self)       # puxar o topo de uma parede muda a altura dela
+        self._acoplaveis()
+        self._layout_padrao = janela.saveState()           # o de fábrica, antes do que o usuário guardou
+        self.restaurar_layout()
+        salvar_da_base = janela._save_window_settings
+
+        def salvar_ao_fechar():
+            salvar_da_base()
+            self.salvar_layout()
+        janela._save_window_settings = salvar_ao_fechar
         # shortcut: consulta periódica em vez de sinais; trocar se a base ganhar um sinal de seleção.
         self.relogio = QTimer(janela)
         self.relogio.timeout.connect(self.atualizar)
@@ -382,9 +392,56 @@ class Casca:
         rolagem = QScrollArea()
         rolagem.setWidget(pagina)
         rolagem.setWidgetResizable(True)
-        rolagem.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        rolagem.setMinimumWidth(pagina.sizeHint().width() + 20)
+        rolagem.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        rolagem.setMinimumWidth(90)
         self.dock_ferramentas = self._dock("Ferramentas", "ab_ferramentas", rolagem, Qt.LeftDockWidgetArea)
+
+    # ---- layout dos painéis ----------------------------------------------
+    def _acoplaveis(self):
+        """Todo painel da janela arrasta, flutua, fecha e acopla em qualquer borda (ou em abas)."""
+        w = self.janela
+        w.setDockNestingEnabled(True)
+        w.setDockOptions(QMainWindow.AllowNestedDocks | QMainWindow.AllowTabbedDocks | QMainWindow.AnimatedDocks)
+        self._acoplaveis_de_novo()
+        menu = next((a.menu() for a in w.menuBar().actions()
+                     if a.menu() and a.text().replace("&", "") == "Janela"), None)
+        if menu is not None:
+            a = QAction("Restaurar layout padrão dos painéis", w)
+            a.triggered.connect(lambda _=False: QTimer.singleShot(0, self.layout_padrao))
+            menu.addSeparator()
+            menu.addAction(a)
+            self.acao_layout_padrao = a
+
+    @staticmethod
+    def _chave_layout(ambiente=None):
+        """Cada ambiente de trabalho lembra a sua arrumação de painéis."""
+        return "archbim/layout/" + (ambiente or str(QSettings().value("archbim/ambiente", "Padrão")))
+
+    def salvar_layout(self, ambiente=None):
+        QSettings().setValue(self._chave_layout(ambiente), self.janela.saveState())
+
+    def restaurar_layout(self, ambiente=None) -> bool:
+        """Depois de montados os painéis ab_*: o restoreState da base veio antes deles e não os achava."""
+        estado = QSettings().value(self._chave_layout(ambiente))
+        if not estado or not self.janela.restoreState(estado):
+            return False
+        self._acoplaveis_de_novo()
+        return True
+
+    def _acoplaveis_de_novo(self):
+        """A base tira o «flutuar» dos seus painéis (_keep_docked); no ArchBIM todos flutuam."""
+        for d in self.janela.findChildren(QDockWidget):
+            if d.parent() is self.janela:
+                d.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
+                              | QDockWidget.DockWidgetClosable)
+                d.setAllowedAreas(Qt.AllDockWidgetAreas)
+
+    def layout_padrao(self):
+        """Janela > Restaurar layout padrão dos painéis: a arrumação de fábrica e esquece a guardada."""
+        QSettings().remove(self._chave_layout())
+        self.janela.restoreState(self._layout_padrao)
+        self._acoplaveis_de_novo()
+        self.janela.viewport.update()
 
     def _dock(self, titulo, nome, widget, area):
         d = QDockWidget(titulo, self.janela)
@@ -418,13 +475,13 @@ class Casca:
         for x in (self.busca, self.biblioteca, adicionar):
             v.addWidget(x)
         self.mapas = Mapas(self)
-        self.abas = QTabWidget()
-        self.abas.setDocumentMode(True)
+        self.abas_navegador = QTabWidget()
+        self.abas_navegador.setDocumentMode(True)
         for widget, rotulo, dica in ((self.navegador, "Projeto", "Mapa de projeto"),
                                      (self.mapas.painel_vistas, "Vistas", "Mapa de vistas"),
                                      (self.mapas.painel_livro, "Layouts", "Livro de layouts")):
-            self.abas.setTabToolTip(self.abas.addTab(widget, rotulo), dica)
-        nav = self._dock("Navegador", "ab_navegador", self.abas, Qt.RightDockWidgetArea)
+            self.abas_navegador.setTabToolTip(self.abas_navegador.addTab(widget, rotulo), dica)
+        nav = self._dock("Navegador", "ab_navegador", self.abas_navegador, Qt.RightDockWidgetArea)
         bib = self._dock("Biblioteca", "ab_biblioteca", painel, Qt.RightDockWidgetArea)
         w.splitDockWidget(nav, bib, Qt.Vertical)
         ref = self._dock("Reforma", "ab_reforma", self._paleta_reforma(), Qt.RightDockWidgetArea)
@@ -782,19 +839,19 @@ class Casca:
         vp = self.janela.viewport
         camera = vp.camera
         plano = self.cena.active_section()
-        if camera.perspective or self.abas.currentIndex() < 0:
+        if camera.perspective or self.barra_vistas.currentIndex() < 0:
             raise ValueError("abra uma planta, uma elevação ou um corte (pelo navegador) antes de cotar")
         if camera.pitch > 1.5:
             if plano is None or abs(plano.normal.z()) < 0.99:
                 raise ValueError("abra a planta de um pavimento antes de cotar")
             cotas = cotagem.planta(self.cena, plano.point.z() - 0.02, modo, afastamento)
         else:
-            corte = self.abas.tabData(self.abas.currentIndex())[0] == "corte"
+            corte = self.barra_vistas.tabData(self.barra_vistas.currentIndex())[0] == "corte"
             frente = camera.forward()
             direita = QVector3D.crossProduct(frente, QVector3D(0, 0, 1))
             cotas = cotagem.vertical(self.cena, direita, frente, modo, afastamento,
                                      plano.point if corte and plano is not None else None)
-        nome = cotagem.PREFIXO + self.abas.tabText(self.abas.currentIndex())
+        nome = cotagem.PREFIXO + self.barra_vistas.tabText(self.barra_vistas.currentIndex())
         camada = E._camada(self.cena, nome)
         velhas = [DeleteDimensionsCommand([c for c in self.cena.dimensions if c.layer == nome])]
         novas = [AddDimensionCommand(Dimension(a, b, desvio, layer=camada, axis=eixo))
@@ -809,9 +866,9 @@ class Casca:
     def _enquadrar(self):
         """Enquadrar tudo, incluindo as linhas das cotas automáticas da aba aberta."""
         self.janela._on_zoom_extents()
-        i = self.abas.currentIndex()
+        i = self.barra_vistas.currentIndex()
         cotas_da_aba = [c for c in self.cena.dimensions
-                        if i >= 0 and c.layer == cotagem.PREFIXO + self.abas.tabText(i)]
+                        if i >= 0 and c.layer == cotagem.PREFIXO + self.barra_vistas.tabText(i)]
         limites = self.janela._extents_bounds()
         if not cotas_da_aba or limites is None:
             return
@@ -824,8 +881,8 @@ class Casca:
 
     def _mostrar_cotas_da_aba(self):
         """Cada vista mostra só as cotas automáticas dela."""
-        i = self.abas.currentIndex()
-        atual = cotagem.PREFIXO + self.abas.tabText(i) if i >= 0 else None
+        i = self.barra_vistas.currentIndex()
+        atual = cotagem.PREFIXO + self.barra_vistas.tabText(i) if i >= 0 else None
         for camada in self.cena.layers:
             if camada.name.startswith(cotagem.PREFIXO):
                 camada.visible = camada.name == atual
@@ -1742,7 +1799,9 @@ class Casca:
         if snaps is not None:
             set_disabled_snap_toggles(snaps)
         AM.aplicar_padroes(self.parametros, AM.ler(self.cena))        # o projeto manda sobre o ambiente
+        self.salvar_layout()                                           # o atual guarda a sua arrumação
         QSettings().setValue("archbim/ambiente", nome)
+        self.restaurar_layout(nome)
         self.janela.viewport.update()
         self.atualizar()
 
@@ -1750,6 +1809,7 @@ class Casca:
         perfil = AM.perfil_do_usuario(self.parametros, self.regua.unidade, disabled_snap_toggles())
         AM.salvar_perfil(self._pasta_ambientes(), nome, perfil)
         QSettings().setValue("archbim/ambiente", nome)
+        self.salvar_layout(nome)
 
     def ambiente_de_trabalho(self):
         pasta = self._pasta_ambientes()
@@ -1822,7 +1882,8 @@ class Casca:
                 recarregar()
 
         v = QVBoxLayout(dialogo)
-        v.addWidget(QLabel("O ambiente guarda os parâmetros das ferramentas, a unidade da régua e os snaps do usuário."))
+        v.addWidget(QLabel("O ambiente guarda os parâmetros das ferramentas, a unidade da régua, os snaps do usuário "
+                           "e a arrumação dos painéis."))
         v.addWidget(lista)
         linha = QHBoxLayout()
         for rotulo, fn in (("Carregar", carregar), ("Salvar atual como…", salvar), ("Excluir", excluir),
@@ -2195,43 +2256,43 @@ class Casca:
         """Cada planta, elevação, corte ou vista aberta ganha uma aba acima do desenho."""
         self.janela.addToolBarBreak(Qt.TopToolBarArea)
         barra = self._barra("Vistas abertas", "ab_vistas")
-        self.abas = QTabBar()
-        self.abas.setTabsClosable(True)
-        self.abas.setExpanding(False)
-        self.abas.setDocumentMode(True)
-        self.abas.setDrawBase(False)
-        self.abas.tabBarClicked.connect(self._ir_para_aba)
-        self.abas.tabCloseRequested.connect(self._fechar_aba)
-        barra.addWidget(self.abas)
+        self.barra_vistas = QTabBar()
+        self.barra_vistas.setTabsClosable(True)
+        self.barra_vistas.setExpanding(False)
+        self.barra_vistas.setDocumentMode(True)
+        self.barra_vistas.setDrawBase(False)
+        self.barra_vistas.tabBarClicked.connect(self._ir_para_aba)
+        self.barra_vistas.tabCloseRequested.connect(self._fechar_aba)
+        barra.addWidget(self.barra_vistas)
         self._cena_das_abas = None
 
     def _aba(self, que, qual, titulo):
         """Traz para a frente (ou cria) a aba da vista recém-aberta e centraliza o projeto nela."""
         if self.cena is not self._cena_das_abas:             # outro arquivo: as abas eram do anterior
             self._cena_das_abas = self.cena
-            while self.abas.count():
-                self.abas.removeTab(0)
+            while self.barra_vistas.count():
+                self.barra_vistas.removeTab(0)
         chave = [que, qual]
-        i = next((i for i in range(self.abas.count()) if list(self.abas.tabData(i)) == chave), None)
+        i = next((i for i in range(self.barra_vistas.count()) if list(self.barra_vistas.tabData(i)) == chave), None)
         if i is None:
-            i = self.abas.addTab(titulo)
-            self.abas.setTabData(i, chave)
-        self.abas.setTabText(i, titulo)
-        self.abas.setCurrentIndex(i)
+            i = self.barra_vistas.addTab(titulo)
+            self.barra_vistas.setTabData(i, chave)
+        self.barra_vistas.setTabText(i, titulo)
+        self.barra_vistas.setCurrentIndex(i)
         self._mostrar_cotas_da_aba()
         self._enquadrar()
 
     def _ir_para_aba(self, i):
         if i >= 0:
-            que, qual = self.abas.tabData(i)
+            que, qual = self.barra_vistas.tabData(i)
             if not self._abrir_vista(que, qual):
-                self.abas.removeTab(i)                       # o pavimento, a elevação ou o corte foi excluído
+                self.barra_vistas.removeTab(i)                       # o pavimento, a elevação ou o corte foi excluído
 
     def _fechar_aba(self, i):
-        era_a_atual = i == self.abas.currentIndex()
-        self.abas.removeTab(i)
-        if era_a_atual and self.abas.count():
-            self._ir_para_aba(self.abas.currentIndex())
+        era_a_atual = i == self.barra_vistas.currentIndex()
+        self.barra_vistas.removeTab(i)
+        if era_a_atual and self.barra_vistas.count():
+            self._ir_para_aba(self.barra_vistas.currentIndex())
 
     def _navegar(self, item, _coluna=0):
         dado = item.data(0, Qt.UserRole)

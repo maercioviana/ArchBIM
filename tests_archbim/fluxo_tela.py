@@ -459,7 +459,7 @@ if SAIDA:
     c.mapas.colocar_vista(folha, "Planta térreo", 200)
     c.mapas.colocar_vista(folha, "Perspectiva geral", 200)
     c.atualizar()
-    c.abas.setCurrentIndex(2)
+    c.abas_navegador.setCurrentIndex(2)
     esperar(500)
     assert c.mapas.livro.topLevelItemCount() >= 1 and c.mapas.vistas.topLevelItemCount() == 2
     w.grab().save(str(SAIDA / "layouts.png"))
@@ -469,7 +469,7 @@ if SAIDA:
     assert comp.isVisible() and comp.comp is folha, comp.comp.name
     comp.grab().save(str(SAIDA / "prancha.png"))
     comp.close()
-    c.abas.setCurrentIndex(0)
+    c.abas_navegador.setCurrentIndex(0)
     print("mapa de vistas, livro de layouts e prancha ok", flush=True)
 
 # arquivos: IFC pelo mesmo caminho do duplo clique, DXF/OBJ e formato fechado

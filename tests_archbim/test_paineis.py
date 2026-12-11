@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Painéis acopláveis: flutuam, mudam de borda e a arrumação volta ao reabrir, por ambiente."""
+import os
+import sys
+import tempfile
+
+import pytest
+
+_DADOS = tempfile.mkdtemp()
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QSettings, Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDockWidget, QTabBar, QTabWidget  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def app():
+    os.environ.update(APPDATA=_DADOS, LOCALAPPDATA=_DADOS, INGETRAZO_USER_LIBRARY=_DADOS)
+    a = QApplication.instance() or QApplication(sys.argv[:1])
+    a.setApplicationName("ArchBIMpaineis")
+    a.setOrganizationName("ArchBIMpaineis")
+    QSettings.setDefaultFormat(QSettings.IniFormat)
+    for escopo in (QSettings.UserScope, QSettings.SystemScope):
+        QSettings.setPath(QSettings.IniFormat, escopo, _DADOS)
+    from core import i18n
+    i18n.set_language("pt-BR")
+    return a
+
+
+def _janela():
+    from archbim import casca
+    from views.main_window import MainWindow
+    w = MainWindow()
+    w.resize(1300, 800)
+    w.show()
+    w.load_extensions()
+    c = casca.montar(w)
+    QApplication.processEvents()
+    return w, c
+
+
+def _fechar(w):
+    for doc in list(w._documents):
+        doc.saved_content = doc.viewport.scene.content_version
+    w._saved_version = w.viewport.scene.version
+    w.close()
+    QApplication.processEvents()
+
+
+def _dock(w, nome):
+    return w.findChild(QDockWidget, nome)
+
+
+def test_paineis_flutuam_mudam_de_borda_e_voltam_ao_reabrir(app):
+    w, c = _janela()
+    assert isinstance(c.abas_navegador, QTabWidget) and isinstance(c.barra_vistas, QTabBar)
+    for nome in ("ab_ferramentas", "ab_navegador", "ab_biblioteca", "ab_reforma", "tray_properties", "tray_layers",
+                 "tray_bim"):
+        d = _dock(w, nome)
+        assert d.features() & QDockWidget.DockWidgetFloatable, nome
+        assert d.features() & QDockWidget.DockWidgetMovable, nome
+        assert d.allowedAreas() == Qt.AllDockWidgetAreas, nome
+    nomes = [d.objectName() for d in w.findChildren(QDockWidget)]
+    assert len(nomes) == len(set(nomes))
+    w.addDockWidget(Qt.LeftDockWidgetArea, _dock(w, "ab_biblioteca"))
+    _dock(w, "ab_reforma").setFloating(True)
+    QApplication.processEvents()
+    _fechar(w)
+
+    w, c = _janela()
+    assert w.dockWidgetArea(_dock(w, "ab_biblioteca")) == Qt.LeftDockWidgetArea
+    assert _dock(w, "ab_reforma").isFloating()
+    assert _dock(w, "tray_properties").features() & QDockWidget.DockWidgetFloatable
+
+    c.layout_padrao()
+    QApplication.processEvents()
+    assert w.dockWidgetArea(_dock(w, "ab_biblioteca")) == Qt.RightDockWidgetArea
+    assert not _dock(w, "ab_reforma").isFloating()
+    assert c.acao_layout_padrao.text() == "Restaurar layout padrão dos painéis"
+    _fechar(w)
+
+
+def test_cada_ambiente_lembra_a_sua_arrumacao(app):
+    w, c = _janela()
+    c.layout_padrao()
+    c.salvar_ambiente("Padrão")
+    w.addDockWidget(Qt.LeftDockWidgetArea, _dock(w, "ab_navegador"))
+    c.salvar_ambiente("Planta")
+    c.aplicar_ambiente("Padrão")
+    QApplication.processEvents()
+    assert w.dockWidgetArea(_dock(w, "ab_navegador")) == Qt.RightDockWidgetArea
+    c.aplicar_ambiente("Planta")
+    QApplication.processEvents()
+    assert w.dockWidgetArea(_dock(w, "ab_navegador")) == Qt.LeftDockWidgetArea
+    c.aplicar_ambiente("Padrão")
+    _fechar(w)
