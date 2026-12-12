@@ -170,6 +170,14 @@ class GeoPathTool(Tool):
             return True
         return False
 
+    def on_back(self, viewport) -> bool:
+        if self._drag is not None or len(self.nodes) < 2:
+            return False
+        self.nodes.pop()
+        last = self.nodes[-1]
+        self._start_elevation = viewport.ground_elevation(last.x(), last.y())
+        return True
+
     def on_cancel(self, viewport) -> None:
         if self._drag is not None:
             self._revert_drag(viewport)

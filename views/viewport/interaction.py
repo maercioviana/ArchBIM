@@ -103,9 +103,23 @@ class InteractionMixin:
         for attr in ("dragging", "_drag", "_stroke"):
             if getattr(tool, attr, None):
                 return True
-        if getattr(tool, "nodes", None):
+        if getattr(tool, "nodes", None) or getattr(tool, "pontos", None):
             return True
         return False
+
+    def _step_back(self) -> bool:
+        """ArchBIM: Backspace mid-operation goes back one point, as many
+        times as it is pressed; with only the first point, lets it go."""
+        tool, undone = self.active_tool, len(self.history.undo_stack)
+        if not tool.on_back(self):
+            if not self._tool_busy(tool):
+                return False
+            tool.on_cancel(self)
+        self.inference.clear_references()       # they came from the point taken back
+        if len(self.history.undo_stack) != undone:
+            self.notify_scene_changed()
+        self._refresh_snap()
+        return True
 
     # ---- Tool management ----------------------------------------------------
     def set_active_tool(self, tool: Optional[Tool]) -> None:
@@ -1278,6 +1292,10 @@ class InteractionMixin:
         # 2. Active tool gets first shot at the key.
         if self.active_tool is not None:
             if self.active_tool.on_key(self, key, ev.modifiers()):
+                return
+            # Not on auto-repeat: Backspace held to empty the value box
+            # would run on into the points.
+            if key == Qt.Key_Backspace and not ev.isAutoRepeat() and self._step_back():
                 return
 
         # 2b. Delete in any other tool (Paint, Push/Pull, Offset…): with the

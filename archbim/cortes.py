@@ -158,6 +158,14 @@ class Corte(Tool):
     def start_point(self):
         return self.a if self.d is None else None
 
+    def on_back(self, viewport) -> bool:
+        if self.a is None:
+            return False
+        if self.d is None or self.travado is not None or _de_frente(viewport.camera):
+            self.a = None                    # a direção não veio de um clique
+        self.d = None
+        return True
+
     def drag_plane(self, viewport):
         camera = viewport.camera
         if _de_frente(camera):

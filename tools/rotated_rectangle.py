@@ -43,6 +43,7 @@ class RotatedRectangleTool(AxisMagnet, PlaneLock, Tool):
     #: Debajo de esto el ancho no hace rectángulo: las esquinas se funden.
     _MIN_WIDTH = 1e-6
 
+    back_points = ("base_point",)
     name = "Rotated Rect"
     # K belongs to Back Edges, as in the other modeller (issue #234);
     # there the rotated rectangle has no default key either.

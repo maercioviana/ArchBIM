@@ -174,6 +174,8 @@ def commit_arc(viewport, pts: list[QVector3D], close_to=None, trim=None):
 
 
 class ArcTool(SegmentCount, AxisMagnet, PlaneLock, Tool):
+    back_points = ("end_point", "_fillet", "_fillet_edge_b", "_tangent_dir",
+                   "_snap_bulge", "_bulge_kind")
     name = "Arc"
     shortcut = "A"
     description = "Draw an arc from its two ends, then pull out its bulge."
@@ -936,6 +938,7 @@ class ThreePointArcTool(SegmentCount, AxisMagnet, PlaneLock, Tool):
     Click start, click a second point the arc runs through, then move and click
     the end point. The circle through the three points defines the arc.
     """
+    back_points = ("mid_point",)
     name = "3-Point Arc"
     shortcut = "J"
     description = "Draw an arc that passes through three points."
@@ -1053,6 +1056,7 @@ class CenterArcTool(SegmentCount, AxisMagnet, PlaneLock, Tool):
     segment count was typed (before the centre, or «Ns»): then the arc has
     exactly that many, whatever its sweep."""
 
+    back_points = ("arm_point",)
     name = "Center Arc"
     #: Shift+O, not O: by convention plain O is Orbit and the centre arc has no
     #: default key at all. Sharing O made Qt call the shortcut ambiguous and

@@ -156,6 +156,8 @@ class LineTool(Tool):
         viewport.update()
         return True
 
+    on_back = on_undo
+
     def rubber_band_lines(self):
         if self.start_point is None or self.hover_point is None:
             return []

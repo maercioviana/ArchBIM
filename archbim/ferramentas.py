@@ -205,6 +205,7 @@ class FerramentaBIM(Tool):
         self.nivel = None      # altura do 1º ponto, quando ele é um ponto do modelo fora do pavimento
         self.alturas, self.cursor_z = [], None      # altura de cada ponto; altura sob o cursor
         self._cota_mostrada = None
+        self._vigas: list = []                      # as da sequência atual: (comandos, ponto, altura, nível) do início
 
     # ---- ciclo -----------------------------------------------------------
     def on_activate(self, viewport) -> None:
@@ -222,6 +223,8 @@ class FerramentaBIM(Tool):
             "furo circular": "furo: clique o centro e depois a borda",
             **{f"alinhado: {a}": f"clique junto à parede ou à borda da laje ({a})" for a in E.ALINHAMENTOS}}.get(
             self.metodo, MODOS[self.tipo][1])
+        if self.cliques != 1 and self.metodo != "por paredes":
+            dica += "; Backspace volta um ponto"
         viewport.flash_status(f"{self.name}: {dica}", 8000)
         self._cota_mostrada = None
 
@@ -252,7 +255,24 @@ class FerramentaBIM(Tool):
         self._limpar()
         viewport.update()
 
+    def on_back(self, viewport) -> bool:
+        if len(self.pontos) > 1:
+            self.pontos.pop()
+            self.alturas.pop()
+            return True
+        if not (self.pontos and self._vigas):
+            return False
+        comandos, ponto, altura, nivel = self._vigas.pop()
+        feitos = viewport.history.undo_stack
+        if len(feitos) < len(comandos) or any(a is not b for a, b in zip(feitos[-len(comandos):], comandos)):
+            return False                            # algo foi feito depois da viga: ela fica
+        for _c in comandos:
+            viewport.history.undo()
+        self.pontos, self.alturas, self.nivel = [ponto], [altura], nivel
+        return True
+
     def _limpar(self):
+        self._vigas = []
         self.pontos, self.cursor, self.nivel = [], None, None
         self.alturas, self.cursor_z = [], None
 
@@ -515,7 +535,11 @@ class FerramentaBIM(Tool):
                     return
             if self.tipo == "viga":             # poligonal: a próxima viga começa onde esta acabou
                 fim, altura, nivel = self.pontos[-1], self.alturas[-1], self.nivel
+                vigas, antes = self._vigas, len(viewport.history.undo_stack)
+                inicio = self.pontos[0], self.alturas[0], nivel
                 self._criar(viewport, onde)
+                comandos = viewport.history.undo_stack[antes:]
+                self._vigas = [*vigas, (comandos, *inicio)] if comandos else vigas
                 self.pontos, self.alturas = [fim], [altura]
                 self.nivel = None if nivel is None else altura
             else:

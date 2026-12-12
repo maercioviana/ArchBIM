@@ -26,6 +26,7 @@ from core.units import fmt_len
 
 
 class DimensionTool(AxisMagnet, Tool):
+    back_points = ("b", "_free", "_hold")
     name = "Dimension"
     shortcut = "D"
     description = (

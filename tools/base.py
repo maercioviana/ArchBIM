@@ -689,6 +689,24 @@ class Tool(ABC):
     def on_cancel(self, viewport) -> None:
         """Esc pressed — abandon any in-progress operation."""
 
+    #: ArchBIM: what a click AFTER the first one fills in, the point first
+    #: and then what is read from it. Backspace empties them all.
+    back_points: tuple = ()
+
+    def on_back(self, viewport) -> bool:
+        """ArchBIM: Backspace mid-operation takes back the last point.
+        ``False`` when there is only the first one: the viewport then
+        cancels, which lets it go."""
+        pontos = getattr(self, "pontos", None)
+        if pontos and len(pontos) > 1:
+            pontos.pop()
+            return True
+        if self.back_points and getattr(self, self.back_points[0]) is not None:
+            for attr in self.back_points:
+                setattr(self, attr, None)
+            return True
+        return False
+
     def on_release(self, viewport) -> None:
         """Left button released. Tools that act on press-drag-release strokes
         (the Eraser) override this; the default is a no-op, so click-driven

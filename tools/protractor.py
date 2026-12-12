@@ -424,6 +424,7 @@ class ProtractorTool(ProtractorBase):
         return ("Ctrl = " + (f"[{guia}] / {medir}" if self._guides
                              else f"{guia} / [{medir}]"))
 
+    back_points = ("ref_point",)
     name = "Protractor"
     shortcut = "Shift+H"
     description = "Measure angles and place guide lines at an angle."
