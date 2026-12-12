@@ -632,7 +632,6 @@ class Casca:
         self.acao_escala_real.setToolTip("Aproxima a vista até ela ficar no monitor do tamanho que terá impressa")
         self.acao_escala_real.triggered.connect(lambda _=False: self.ver_na_escala())
         self.acao_linhas_finas = QAction(icone("linhas_finas"), "Linhas finas", self.janela)
-        self.acao_linhas_finas.setIconText("Linhas\nfinas")
         self.acao_linhas_finas.setCheckable(True)
         self.acao_linhas_finas.setToolTip("Mostra todas as linhas com 1 pixel, sem mudar a impressão")
         self.acao_linhas_finas.setChecked(VT.linhas_finas())
