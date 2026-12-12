@@ -31,6 +31,7 @@ MODOS = {
     "estacionamento": (2, "clique o início e o fim da fileira de vagas (o lado esquerdo recebe as vagas)"),
     "telhado": (2, "clique dois cantos opostos"),
     "escada": (2, "clique o pé da escada e a direção da subida"),
+    "rampa": (2, "clique o pé da rampa e a direção da subida"),
     "objeto": (1, "clique a posição"),
     "moldura": (0, "clique os cantos das faces das paredes; Enter termina; clicar no 1º ponto fecha"),
     "cortina": (0, "clique os pontos da parede cortina; Enter termina; clicar no 1º ponto fecha"),
@@ -44,7 +45,7 @@ MODOS = {
     "guarda": (0, "clique os pontos do guarda-corpo; Enter termina; clicar no 1º ponto fecha"),
 }
 #: ferramentas em que o trecho é uma direção: valem o ímã de eixo e o modo ortogonal
-DIRECIONAIS = ("parede", "laje", "viga", "escada", "moldura", "guarda", "cortina")
+DIRECIONAIS = ("parede", "laje", "viga", "escada", "rampa", "moldura", "guarda", "cortina")
 #: clicados na própria parede
 VAOS = (*E.VAOS, "janela_canto")
 #: cada ponto pode ter a sua altura
@@ -595,7 +596,10 @@ class FerramentaBIM(Tool):
             if isinstance(onde, list):
                 E.criar_varios(viewport.scene, viewport.history, self.tipo, [{**extra, **o} for o in onde])
             else:
-                E.criar(viewport.scene, viewport.history, self.tipo, **{**extra, **onde})
+                novo = E.criar(viewport.scene, viewport.history, self.tipo, **{**extra, **onde})
+                if self.tipo == "rampa":
+                    d = E.dados(novo)
+                    viewport.flash_status("Rampa: " + "; ".join([E.N.RP.resumo(d), *E.N.RP.avisos(d)]), 9000)
         except ValueError as erro:
             viewport.flash_status(f"{self.name}: {erro}", 6000)
         self._limpar()

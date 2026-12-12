@@ -15,7 +15,7 @@ from core.history import CompoundCommand, MoveGroupCommand
 
 from . import elementos as E
 
-TIPOS_OK = ("parede", "laje", "viga", "escada", "guarda", "cortina", "membrana", "malha", "morph", "massa",
+TIPOS_OK = ("parede", "laje", "viga", "escada", "rampa", "guarda", "cortina", "membrana", "malha", "morph", "massa",
             "subregiao", "divisa", "estacionamento", "pilar", "objeto")
 LADOS = ("esquerda", "direita", "frente", "fundo", "centro em x", "centro em y", "base", "topo")
 #: o que não se copia: o elemento novo ganha identificador e relevo próprios

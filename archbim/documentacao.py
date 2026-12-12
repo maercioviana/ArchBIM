@@ -20,6 +20,7 @@ from . import ambiente as AM
 from . import elementos as E
 from . import geometria as G
 from . import integracao as IT
+from . import rampa as RP
 from .molduras import _volume
 
 # ---- listas -------------------------------------------------------------------------------------------
@@ -77,6 +78,10 @@ LISTAS["Lajes"] = (("laje",), [*_BASE, ("Espessura (m)", lambda d, g, c: d["espe
 LISTAS["Escadas"] = (("escada",), [*_BASE, ("Forma", lambda d, g, c: d.get("tipo_escada", "")),
                                    ("Largura (m)", lambda d, g, c: d["largura"]), ("Material", lambda d, g, c: d.get("material", "")),
                                    ("Volume (m³)", lambda d, g, c: volume_do_grupo(g))])
+LISTAS["Rampas"] = (("rampa",), [*_BASE, ("Forma", lambda d, g, c: d["tipo_rampa"]), ("Largura (m)", lambda d, g, c: d["largura"]),
+                                 ("Desnível (m)", lambda d, g, c: d["altura"]), ("Inclinação (%)", lambda d, g, c: d["inclinacao_pct"]),
+                                 ("Lances", lambda d, g, c: RP.lances(d)[0]), ("Volume (m³)", lambda d, g, c: volume_do_grupo(g)),
+                                 ("NBR 9050", lambda d, g, c: "; ".join(RP.avisos(d)) or "atende")])
 LISTAS["Ambientes"] = (("ambiente",),
                        [("Número", lambda d, g, c: d["numero"]), ("Nome", lambda d, g, c: d["nome"]),
                         ("Pavimento", lambda d, g, c: _pavimento_de(c, d.get("z", 0.0))),

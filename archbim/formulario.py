@@ -60,6 +60,8 @@ ROTULOS = {
     "banzo_altura": "Banzo: altura (no plano)", "montante_largura": "Montante: largura", "montante_altura": "Montante: altura",
     "diagonal_largura": "Diagonal: largura", "diagonal_altura": "Diagonal: altura",
     "removidos_texto": "Barras removidas (números; ver Editar treliça)", "nos_texto": "Nós deslocados (nó: ds, dz; ...)",
+ "tipo_rampa": "Forma", "inclinacao_pct": "Inclinação %", "desnivel_lance": "Desnível de cada lance (0 = NBR 9050)",
+    "patamar_rampa": "Comprimento do patamar", "corpo_rampa": "Corpo",
  "quantidade": "Quantidade de vagas (0 = as que cabem)",
 }
 INTEIROS = {"folhas": (1, 8), "travessas": (0, 8), "numero_degraus": (0, 200), "patamar_apos": (0, 200), "degraus_leque": (0, 20),

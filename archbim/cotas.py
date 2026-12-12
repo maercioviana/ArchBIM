@@ -15,7 +15,7 @@ from . import elevacoes as EL
 #: o parâmetro que sobe e desce o elemento (os demais usam "elevacao"; porta e janela, o peitoril)
 _MOVE = {"viga": "topo", "laje": "nivel", "telhado": "base"}
 #: nestes, mudar o topo muda a altura; nos outros move o elemento inteiro
-_COM_ALTURA = ("parede", "pilar", "escada", "objeto", "porta", "janela")
+_COM_ALTURA = ("parede", "pilar", "escada", "rampa", "objeto", "porta", "janela")
 
 
 def cotas(g):
@@ -91,14 +91,14 @@ def acima_do_corte(grupo, z_corte):
 
 
 def tracejar_escadas(painter, vp, cena):
-    """Na planta, o que a escada tem acima do plano de corte aparece em linha tracejada."""
+    """Na planta, o que a escada ou a rampa tem acima do plano de corte aparece em linha tracejada."""
     corte = cena.active_section()
     if corte is None or abs(corte.normal.z()) < 0.99:
         return
     painter.save()
     painter.setPen(QPen(QColor(40, 40, 40), 1, Qt.DashLine))
     for g, d in E.todos(cena):
-        if d["tipo"] != "escada" or g.hidden:
+        if d["tipo"] not in ("escada", "rampa") or g.hidden:
             continue
         for a, b in acima_do_corte(g, corte.point.z()):
             p, q = vp._world_to_pixel(a), vp._world_to_pixel(b)

@@ -130,6 +130,11 @@ def _preparar_escada(d, pedidos=()):
     d.setdefault("material", "concreto armado")
     if "material" in pedidos:
         d.update({k: v for k, v in ES.PRESETS.get(d["material"], {}).items() if k not in pedidos})
+    _guarda_embutida(d, pedidos)
+
+
+def _guarda_embutida(d, pedidos=()):
+    """O guarda-corpo da escada ou da rampa: as medidas do modelo ficam gravadas no elemento."""
     d.setdefault("modelo_guarda", GD.PADRAO)
     if "guarda_dados" in d and "modelo_guarda" not in pedidos:
         return
@@ -139,6 +144,10 @@ def _preparar_escada(d, pedidos=()):
     d["guarda_dados"] = modelo
     if "modelo_guarda" in pedidos and "altura_guarda" not in pedidos:
         d["altura_guarda"] = modelo["altura_guarda"]
+
+
+#: tipo -> função(dados, mudanças pedidas) chamada ao criar e ao editar
+PREPARAR = {"rampa": _guarda_embutida}
 
 
 def _preparar_moldura(d, mudou=()):
@@ -269,6 +278,12 @@ def _biblioteca():
         for forma in ("reta", "em L com leque"):
             item("Escadas", f"{material.capitalize()}, {forma}", "escada", material=material, tipo_escada=forma,
                  **ES.PRESETS[material])
+    for nome, mais in (("Acessível 8,33 %", {}), ("Acessível 6,25 %", {"inclinacao_pct": 6.25}),
+                       ("Suave 5 %", {"inclinacao_pct": 5.0}), ("Acessível em L", {"tipo_rampa": "em L"}),
+                       ("Acessível em U", {"tipo_rampa": "em U"}),
+                       ("Garagem 20 % (veículos)", {"inclinacao_pct": 20.0, "largura": 3.0, "guarda_corpo": "nenhum",
+                                                    "corpo_rampa": "maciça", "desnivel_lance": 10.0})):
+        item("Rampas", nome, "rampa", **mais)
     for p, e in ((1.00, 1.00), (1.50, 1.20), (2.00, 1.50)):
         item("Paredes cortina", f"Painéis {p:.2f} x {e:.2f}", "cortina", painel_largura=p, travessa_espacamento=e)
     item("Paredes cortina", "Sem travessas (painel alto)", "cortina", painel_largura=1.50, travessa_espacamento=0.0)
@@ -810,8 +825,8 @@ def lineares(cena, grupos=()):
             continue
         if d["tipo"] == "guarda":
             trechos, modelo, nome = [(_caminho_da_guarda(d), bool(d.get("fechada")))], d, d["modelo_guarda"]
-        elif d["tipo"] == "escada":
-            caminhos, modelo = ES.guardas_no_mundo(d)
+        elif d["tipo"] in ("escada", "rampa"):
+            caminhos, modelo = (ES if d["tipo"] == "escada" else N.RP).guardas_no_mundo(d)
             trechos, nome = [(pts, False) for pts, _p, _l in caminhos], d.get("modelo_guarda")
         else:
             continue
@@ -819,7 +834,7 @@ def lineares(cena, grupos=()):
             continue
         largura, altura = (v / 1000 for v in M.medidas(modelo["perfil_corrimao"]))
         uso = modelo["uso"].capitalize()
-        juntar(f"{uso} {nome}" + (" (escada)" if d["tipo"] == "escada" else ""), largura, altura,
+        juntar(f"{uso} {nome}" + (f" ({d['tipo']})" if d["tipo"] != "guarda" else ""), largura, altura,
                sum(GD.comprimento(pts, fechado) for pts, fechado in trechos))
     return [(nome, (largura, altura), metros, n) for (nome, largura, altura), (metros, n) in sorted(soma.items())]
 
@@ -994,6 +1009,8 @@ def _novo_dado(cena, tipo, extra):
         N.TR.preparar(d)
     elif tipo == "ambiente":
         N.preparar_ambiente(d)
+    elif tipo in PREPARAR:
+        PREPARAR[tipo](d, tuple(extra))
     return d
 
 
@@ -1239,6 +1256,8 @@ def editar(cena, historia, grupo, **mudancas):
             N.TR.preparar(d, tuple(mudancas))
         elif d["tipo"] == "ambiente":
             N.preparar_ambiente(d)
+        elif d["tipo"] in PREPARAR:
+            PREPARAR[d["tipo"]](d, tuple(mudancas))
         novo = _sob_telhados(cena, _solido(d, grupo.layer, grupo.xform))
         _camada(cena, novo.layer)
         velhos, novos = [grupo], [novo]

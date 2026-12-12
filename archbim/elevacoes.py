@@ -131,7 +131,7 @@ def niveis(cena):
 
 # ---- configurar pavimentos ---------------------------------------------------
 #: parâmetro que acompanha a altura do pavimento quando é igual a ela
-_ACOMPANHA = {"parede": "altura", "pilar": "altura", "escada": "altura", "moldura": "teto"}
+_ACOMPANHA = {"parede": "altura", "pilar": "altura", "escada": "altura", "rampa": "altura", "moldura": "teto"}
 _SOBE = {"telhado": "base", "viga": "topo"}
 
 

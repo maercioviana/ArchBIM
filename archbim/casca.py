@@ -66,7 +66,7 @@ CORTE_FORRO = "Forro ArchBIM"
 #: quantos parâmetros cabem na caixa do topo; o resto fica em «Todos os parâmetros»
 NA_CAIXA = 4
 NA_CAIXA_DE = {"telhado": 7, "moldura": 5, "escada": 10, "guarda": 5, "cortina": 5, "janela_canto": 6,
-               "membrana": 5, "malha": 4, "morph": 4, "massa": 3, "subregiao": 3, "divisa": 3, "estacionamento": 4, "trelica": 5, "ambiente": 3}
+               "rampa": 8, "membrana": 5, "malha": 4, "morph": 4, "massa": 3, "subregiao": 3, "divisa": 3, "estacionamento": 4, "trelica": 5, "ambiente": 3}
 #: barra das ferramentas estruturais, depois de Definição padrão, Camada e Método
 BARRA = {"parede": ("referencia", "estrutura", "composicao", "perfil", "espessura", "altura", "forma_topo",
                     "altura_pico", "elevacao"),
@@ -1431,7 +1431,7 @@ class Casca:
         if tipo == "guarda":
             self.parametros["guarda"].update({k: v for k, v in modelo.items() if k != "perfil_corrimao"})
         else:
-            self.parametros["escada"]["altura_guarda"] = modelo["altura_guarda"]
+            self.parametros[tipo]["altura_guarda"] = modelo["altura_guarda"]
         self.parametros[tipo]["modelo_guarda"] = nome
         self.modelos_mudaram()
 
