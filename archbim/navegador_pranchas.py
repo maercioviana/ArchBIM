@@ -26,6 +26,7 @@ from . import cortes
 from . import documentacao as DOC
 from . import elementos as E
 from . import elevacoes
+from . import vista as VT
 from .icones import icone
 
 PASTA = "ArchBIM · pranchas"
@@ -34,8 +35,9 @@ INDICE = "Índice de pranchas"
 #: prefixo do item do arrasto que é documento, não cena
 DOCUMENTO = "\x1fdocumento:"
 PLANTA, FORRO = "Planta ArchBIM", "Forro ArchBIM"
-ESCALAS = ("automática", "1:20", "1:25", "1:50", "1:75", "1:100", "1:125", "1:200", "1:500")
-ESCALA_PADRAO = "1:50"
+ESCALA_DA_VISTA = "da vista"
+ESCALAS = (ESCALA_DA_VISTA, "automática", "1:20", "1:25", "1:50", "1:75", "1:100", "1:125", "1:200", "1:500")
+ESCALA_PADRAO = ESCALA_DA_VISTA
 ICONES = {"planta": "planta", "forro": "planta", "elevacao": "elevacao", "corte": "corte", "3d": "tres_d",
           "cena": "tres_d", "documento": "lista"}
 VISTAS_3D = (("Perspectiva", "iso"), ("Frontal", "front"), ("Posterior", "back"), ("Esquerda", "left"),
@@ -221,7 +223,7 @@ class AbaNavegador(QWidget):
         super().__init__()
         self.casca, self.compositor = casca, compositor
         self.soltou = False             # acabou de soltar um item: a aba fica aberta para o próximo
-        self.arrastados = set()         # cenas que saíram desta aba: ao soltar, ganham a escala escolhida
+        self.arrastados = {}            # cenas que saíram desta aba: ao soltar, ganham a escala escolhida
         v = QVBoxLayout(self)
         v.setContentsMargins(2, 2, 2, 2)
         dica = QLabel("Arraste para a prancha aberta (ou dê dois cliques):")
@@ -263,7 +265,7 @@ class AbaNavegador(QWidget):
             return DOCUMENTO + chave[1]
         nome = cena_salva(self.casca.cena, self.casca.historia, tuple(chave))
         if nome:
-            self.arrastados.add(nome)
+            self.arrastados[nome] = tuple(chave)
         return nome
 
     def inserir(self, item, _coluna=0):
@@ -304,7 +306,10 @@ class AbaNavegador(QWidget):
             return self.colocar_documento(nome[len(DOCUMENTO):], x_mm, y_mm)
         quadro = original(nome, x_mm, y_mm)
         if quadro is not None and nome in self.arrastados:
-            n = escala(self.escala.currentText())
+            escolhida = self.escala.currentText()
+            que, qual = self.arrastados[nome]
+            n = VT.escala(self.casca.cena, {"planta": "pavimento"}.get(que, que), qual) \
+                if escolhida == ESCALA_DA_VISTA else escala(escolhida)
             if n:
                 quadro.scale_n = n
             # a cena em perspectiva só sai em perspectiva com o quadro marcado

@@ -157,6 +157,9 @@ class RenderMixin:
         # plano_style override maps onto the same face modes; otherwise the
         # scene's active style drives faces, edges and background.
         style = self._effective_style()
+        if getattr(self, "archbim_linhas_finas", False) and self._export_size is None:
+            from archbim.vista import estilo_fino
+            style = estilo_fino(style)
         mode = base_face_mode(style)
         self._frame_style = style
 

@@ -52,6 +52,7 @@ from . import ifc_importar
 from . import laje_paredes as LP
 from . import navegador_pranchas as NP
 from . import reforma
+from . import vista as VT
 from .ferramentas import FUROS, METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
 from .faixa import Faixa
 from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, extras_de, parametros_de
@@ -597,6 +598,75 @@ class Casca:
         botao = QToolButton()
         botao.setDefaultAction(a)
         b.addWidget(botao)
+        b.addSeparator()
+        b.addWidget(QLabel(" Escala: "))
+        self.combo_escala = QComboBox(objectName="ab_escala")
+        self.combo_escala.setEditable(True)
+        self.combo_escala.setInsertPolicy(QComboBox.NoInsert)
+        self.combo_escala.setMinimumWidth(78)
+        self.combo_escala.addItems([VT.texto(n) for n in VT.ESCALAS])
+        self.combo_escala.setToolTip("Escala da vista aberta: tamanho das anotações, cotas automáticas e prancha")
+        self.combo_escala.textActivated.connect(self.definir_escala)
+        self.combo_escala.lineEdit().editingFinished.connect(
+            lambda: self.definir_escala(self.combo_escala.currentText()))
+        b.addWidget(self.combo_escala)
+        self.acao_escala_real = QAction("Ver na escala", self.janela)
+        self.acao_escala_real.setToolTip("Aproxima a vista até ela ficar no monitor do tamanho que terá impressa")
+        self.acao_escala_real.triggered.connect(lambda _=False: self.ver_na_escala())
+        self.acao_linhas_finas = QAction(icone("linhas_finas"), "Linhas finas", self.janela)
+        self.acao_linhas_finas.setIconText("Linhas\nfinas")
+        self.acao_linhas_finas.setCheckable(True)
+        self.acao_linhas_finas.setToolTip("Mostra todas as linhas com 1 pixel, sem mudar a impressão")
+        self.acao_linhas_finas.setChecked(VT.linhas_finas())
+        self.acao_linhas_finas.toggled.connect(self.definir_linhas_finas)
+        for a in (self.acao_escala_real, self.acao_linhas_finas):
+            botao = QToolButton()
+            botao.setDefaultAction(a)
+            if a is self.acao_linhas_finas:
+                botao.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            b.addWidget(botao)
+
+    def definir_linhas_finas(self, ligado):
+        VT.definir_linhas_finas(self.janela.viewport, ligado)
+        self.janela.viewport.flash_status("Linhas finas ligadas" if ligado else "Linhas finas desligadas", 3000)
+
+    # ---- escala da vista ---------------------------------------------------
+    def vista_aberta(self):
+        """(que, qual) da aba aberta; sem aba, (None, None)."""
+        i = self.barra_vistas.currentIndex()
+        return tuple(self.barra_vistas.tabData(i)) if i >= 0 else (None, None)
+
+    def escala_da_vista(self):
+        return VT.escala(self.cena, *self.vista_aberta())
+
+    def definir_escala(self, texto):
+        """Grava a escala da vista aberta e refaz nela o que depende da escala."""
+        que, qual = self.vista_aberta()
+        try:
+            n = VT.numero(texto)
+        except ValueError as erro:
+            self.janela.viewport.flash_status(str(erro), 5000)
+            self._mostrar_escala()
+            return
+        if abs(n - VT.escala(self.cena, que, qual)) > 1e-9:
+            E._executar(self.historia, VT.comando_escala(self.cena, que, qual, n))
+            self.janela.viewport.flash_status(f"Escala da vista: {VT.texto(n)}", 4000)
+            self._visto = None
+            self.janela.viewport.update()
+        self._mostrar_escala()
+
+    def _mostrar_escala(self):
+        if not self.combo_escala.lineEdit().hasFocus():
+            self.combo_escala.setCurrentText(VT.texto(self.escala_da_vista()))
+        else:
+            self.combo_escala.lineEdit().setText(VT.texto(self.escala_da_vista()))
+
+    def ver_na_escala(self):
+        vp = self.janela.viewport
+        if vp.camera.perspective:
+            vp.flash_status("Abra uma planta, uma elevação ou um corte: em perspectiva não há escala", 5000)
+            return
+        VT.em_verdadeira_grandeza(vp, self.escala_da_vista())
 
     def definir_orto(self, ligado):
         self.orto = bool(ligado)
@@ -883,7 +953,8 @@ class Casca:
     def cotas_automaticas(self):
         resposta = self._perguntar("Cotas automáticas", [
             ("modo", "Cotas", list(cotagem.MODOS[::-1])),
-            ("afastamento", "Afastamento das cotas externas (m)", "0,8")])
+            ("afastamento", "Afastamento das cotas externas (m)",
+             f"{self.escala_da_vista() * cotagem.AFASTAMENTO_MM / 1000:g}".replace(".", ","))])
         if resposta is None:
             return
         try:
@@ -891,8 +962,10 @@ class Casca:
         except ValueError as erro:
             self._avisar(str(erro))
 
-    def criar_cotas(self, modo, afastamento=0.8):
+    def criar_cotas(self, modo, afastamento=None):
         """Cota a vista aberta; as cotas automáticas anteriores dessa vista são refeitas."""
+        if afastamento is None:
+            afastamento = self.escala_da_vista() * cotagem.AFASTAMENTO_MM / 1000
         vp = self.janela.viewport
         camera = vp.camera
         plano = self.cena.active_section()
@@ -1108,6 +1181,9 @@ class Casca:
         if estado == self._visto:
             return
         self._visto = estado
+        self.janela.viewport.archbim_linhas_finas = self.acao_linhas_finas.isChecked()
+        if not self.combo_escala.lineEdit().hasFocus():        # quem está digitando não perde o texto
+            self._mostrar_escala()
         self.acao_ver_guias.setChecked(self.cena.display_style.show_guides)
         for t in MODOS:
             if t in self.botoes:
@@ -2490,6 +2566,7 @@ class Casca:
             self.barra_vistas.setTabData(i, chave)
         self.barra_vistas.setTabText(i, titulo)
         self.barra_vistas.setCurrentIndex(i)
+        self._mostrar_escala()
         self._mostrar_cotas_da_aba()
         self._enquadrar()
 

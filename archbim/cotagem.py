@@ -15,6 +15,8 @@ MODOS = ("externas", "internas", "ambas")
 PREFIXO = "Cotas · "
 #: segunda linha (cota total) além da cadeia
 _PASSO = 0.5
+#: distância da 1ª linha de cota à fachada, em mm de papel (0,80 m em 1:50)
+AFASTAMENTO_MM = 16.0
 
 
 def _limites(g):
