@@ -17,8 +17,10 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLa
 
 from core.group import Group
 from core.history import CompoundCommand, DeleteGroupCommand, InsertGroupCommand, SetPluginDataCommand
+from core.layers import rename_layer
 from tools.base import Tool, ToolContext
 
+from . import cotagem
 from . import elementos as E
 from . import geometria as G
 
@@ -40,6 +42,16 @@ def listar(cena):
 
 def por_id(cena, ident):
     return next((e for e in listar(cena) if e["id"] == ident), None)
+
+
+def _camadas_seguem(cena, velho, novo):
+    """As cotas e anotações da vista continuam dela depois de renomear.
+
+    shortcut: fora do desfazer, como todo nome de camada da base; trocar os nomes de duas vistas entre si não é seguido.
+    """
+    if velho != novo:
+        for prefixo in cotagem.PREFIXOS_DA_VISTA:
+            rename_layer(cena, prefixo + velho, prefixo + novo)
 
 
 def _gravar(cena, historia, lista):
@@ -70,6 +82,7 @@ def renomear(cena, historia, ident, nome):
     if not nome.strip() or not any(e["id"] == ident for e in lista):
         raise ValueError("só dá para renomear uma elevação criada por você, com um nome")
     _gravar(cena, historia, [{**e, "nome": nome.strip()} if e["id"] == ident else e for e in lista])
+    _camadas_seguem(cena, next(e["nome"] for e in lista if e["id"] == ident), nome.strip())
 
 
 def excluir(cena, historia, ident):
@@ -213,6 +226,9 @@ def configurar_pavimentos(cena, historia, novos, ajustar=True):
     E._executar(historia, CompoundCommand([DeleteGroupCommand(g) for g in velhos]
                                           + [InsertGroupCommand(g) for g in feitos]
                                           + [SetPluginDataCommand(E.CHAVE, projeto)]))
+    for i, p in destino.items():
+        for vista in ("Planta · ", "Forro · "):
+            _camadas_seguem(cena, vista + antigos[i]["nome"], vista + p["nome"].strip())
     return len(feitos)
 
 

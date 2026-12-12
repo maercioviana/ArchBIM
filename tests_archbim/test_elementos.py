@@ -130,12 +130,13 @@ def test_biblioteca_toda_cria(cena):
         else:
             pontos = {"parede": [[0, 5], [3, 5]], "viga": [[0, 8], [3, 8]], "laje": [[0, 0], [1, 0], [1, 1]],
                       "telhado": [[0, 0], [3, 3]], "cortina": [[0, 14], [4, 14]],
+                      "rampa": [[0, 20], [3, 20]],
                       "membrana": [[0, 0], [4, 0], [4, 3], [0, 3]], "morph": [[0, 0], [2, 0], [0, 2]],
                       "malha": [[0, 0], [4, 0], [4, 4], [0, 4], [2, 2]], "massa": [[0, 0], [3, 0], [3, 3]],
                       "subregiao": [[0, 0], [2, 0], [2, 2]], "divisa": [[0, 0], [20, 0], [20, 14], [0, 14]], "estacionamento": [[0, 30], [15, 30]], "trelica": [[0, 40], [12, 40]], "ambiente": [[0, 50], [4, 50], [4, 54], [0, 54]], "escada": [[0, 0], [1, 0]], "guarda": [[0, 12], [3, 12]],
                       # um traçado por modelo: igual no mesmo lugar não se repete
                       "moldura": [[0, 10], [2 + len(s.groups) / 1000, 10]]}.get(tipo)
-            onde = {"ponto": [0, 0]} if tipo in ("pilar", "objeto") else {"pontos": pontos}
+            onde = {"ponto": [0, 0]} if tipo in ("pilar", "objeto", "luminaria") else {"pontos": pontos}
             if tipo == "malha":
                 onde["cotas"] = [0, 0.5, 1, 0.2, 2]
             assert E.criar(s, h, tipo, **onde, **params).mesh.faces, nome

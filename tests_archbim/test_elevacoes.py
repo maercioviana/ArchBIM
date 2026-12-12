@@ -97,3 +97,17 @@ def test_pavimentos_invalidos(cena):
                   [{**base, "origem": None, "nome": "Outro"}]):           # remove o piso que tem parede
         with pytest.raises(ValueError):
             EL.configurar_pavimentos(s, h, novos)
+
+
+def test_renomear_a_vista_leva_as_cotas_e_anotacoes():
+    from core.history import History
+    from core.layers import Layer
+    from core.scene import Scene
+    s = Scene()
+    h = History(s)
+    ident = EL.criar(s, h, (0, 0), (5, 0), (0, 5))
+    for nome in ("Cotas · Elevação E-01", "Anotações · Elevação E-01", "Anotações · Planta · Térreo"):
+        s.layers.append(Layer(nome))
+    EL.renomear(s, h, ident, "Fachada")
+    EL.configurar_pavimentos(s, h, [{**E.projeto(s)["pavimentos"][0], "nome": "Subsolo", "origem": 0}])
+    assert {"Cotas · Fachada", "Anotações · Fachada", "Anotações · Planta · Subsolo"} <= {c.name for c in s.layers}

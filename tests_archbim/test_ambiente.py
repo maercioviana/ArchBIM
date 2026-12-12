@@ -57,7 +57,7 @@ def test_padroes_em_texto_ida_e_volta():
 
 
 def test_aplicar_padroes_aos_parametros_das_ferramentas():
-    par = {t: {**E.TIPOS[t][3], **E.COMUNS} for t in E.TIPOS}
+    par = {t: {**E.COMUNS, **E.TIPOS[t][3]} for t in E.TIPOS}
     A.aplicar_padroes(par, {"padroes": {"parede": {"espessura": 0.3, "nao_existe": 1}, "fantasma": {"a": 1}}})
     assert par["parede"]["espessura"] == 0.3 and "nao_existe" not in par["parede"]
 
@@ -71,7 +71,7 @@ def test_formatacao_com_unidades_do_projeto():
 
 
 def test_perfil_do_usuario_guarda_so_o_que_mudou(tmp_path):
-    par = {t: {**E.TIPOS[t][3], **E.COMUNS} for t in E.TIPOS}
+    par = {t: {**E.COMUNS, **E.TIPOS[t][3]} for t in E.TIPOS}
     par["parede"]["espessura"] = 0.22
     par["viga"]["largura"] = 0.3
     perfil = A.perfil_do_usuario(par, "cm", {"midpoint"})
@@ -80,7 +80,7 @@ def test_perfil_do_usuario_guarda_so_o_que_mudou(tmp_path):
     A.salvar_perfil(tmp_path, "Meu jeito", perfil)
     assert "Meu jeito" in A.listar_perfis(tmp_path) and A.listar_perfis(tmp_path)[:4] == list(A.INCLUIDOS)
     assert A.carregar_perfil(tmp_path, "Meu jeito") == perfil
-    outro = {t: {**E.TIPOS[t][3], **E.COMUNS} for t in E.TIPOS}
+    outro = {t: {**E.COMUNS, **E.TIPOS[t][3]} for t in E.TIPOS}
     regua, snaps = A.aplicar_perfil(A.carregar_perfil(tmp_path, "Meu jeito"), outro)
     assert outro["parede"]["espessura"] == 0.22 and regua == "cm" and snaps == ["midpoint"]
     A.aplicar_perfil({}, outro)                                       # restaurar o padrão
@@ -94,7 +94,7 @@ def test_perfil_do_usuario_guarda_so_o_que_mudou(tmp_path):
 
 
 def test_perfis_incluidos_sao_validos_e_perfil_ruim_e_recusado(tmp_path):
-    par = {t: {**E.TIPOS[t][3], **E.COMUNS} for t in E.TIPOS}
+    par = {t: {**E.COMUNS, **E.TIPOS[t][3]} for t in E.TIPOS}
     for nome in A.INCLUIDOS:
         A.aplicar_perfil(A.carregar_perfil(tmp_path, nome), par)
     for ruim in ({"regua": "km"}, {"parametros": {"nave": {}}}, [], {"parametros": []}):

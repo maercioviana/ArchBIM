@@ -193,7 +193,7 @@ def test_soltar_cada_tipo_na_folha(casa):
 def test_faixa_tem_todos_os_comandos_do_menu_e_fica_no_alto(casa):
     w, c = casa
     botoes = {b.defaultAction() for b in c.faixa.findChildren(QToolButton) if b.defaultAction()}
-    do_menu = {a for a in c.menu_archbim.actions() if not a.isSeparator()}
+    do_menu = {a for m in (c.menu_archbim, *c.menus_proprios.values()) for a in m.actions() if not a.isSeparator()}
     assert do_menu == botoes and len(botoes) >= 31 and not c.faltando
     assert all(not a.icon().isNull() for a in botoes)
     # arrumação guardada por versão sem a faixa: ela volta para a primeira linha, sozinha
