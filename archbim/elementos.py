@@ -146,8 +146,14 @@ def _guarda_embutida(d, pedidos=()):
         d["altura_guarda"] = modelo["altura_guarda"]
 
 
-#: tipo -> função(dados, mudanças pedidas) chamada ao criar e ao editar
-PREPARAR = {"rampa": _guarda_embutida}
+def _preparar_luminaria(cena, d, pedidos):
+    pavs = projeto(cena)["pavimentos"]
+    piso = min(range(len(pavs)), key=lambda i: abs(pavs[i]["cota"] - d["z"]))
+    N.LU.preparar(d, pedidos, cota_do_forro(cena, piso, 0.0) - d["z"])
+
+
+#: tipo -> função(cena, dados, mudanças pedidas) chamada ao criar e ao editar
+PREPARAR = {"rampa": lambda _cena, d, pedidos: _guarda_embutida(d, pedidos), "luminaria": _preparar_luminaria}
 
 
 def _preparar_moldura(d, mudou=()):
@@ -330,6 +336,8 @@ def _biblioteca():
         saliencia, altura = M.medidas(perfil)
         item("Rodapés e rodatetos", nome, "moldura", modelo=nome, altura_perfil=altura / 1000,
              saliencia=saliencia / 1000)
+    for modelo in N.LU.MODELOS:
+        item("Luminárias", modelo.capitalize(), "luminaria", modelo_luminaria=modelo, **N.LU.medidas(modelo))
     for peca, (_r, categoria, _c, _cor, tamanhos) in O.PECAS.items():
         for nome, larg, prof, alt, *elev in tamanhos:
             item(categoria, nome, "objeto", peca=peca, largura=larg, profundidade=prof, altura=alt,
@@ -862,6 +870,8 @@ def _grupo(d, pecas, camada, matriz):
         rotulo, cor = d["peca"].capitalize(), _rgba(O.CORES[principal], (*cor, 1.0))[:3]
         cores = {k: _rgba(v, None) for k, v in O.CORES.items()}
         cores["vidro"] = (*cores["vidro"][:3], 0.35)
+    if d["tipo"] == "luminaria":
+        rotulo, cores = f"Luminária {d['modelo_luminaria']}", {k: _rgba(v, None) for k, v in N.LU.CORES_LUZ.items()}
     if d["tipo"] == "escada":
         cor = ES.CORES.get(d.get("material"), cor)
     escolhida = _rgba(d.get("cor"), None)
@@ -1010,7 +1020,7 @@ def _novo_dado(cena, tipo, extra):
     elif tipo == "ambiente":
         N.preparar_ambiente(d)
     elif tipo in PREPARAR:
-        PREPARAR[tipo](d, tuple(extra))
+        PREPARAR[tipo](cena, d, tuple(extra))
     return d
 
 
@@ -1130,6 +1140,21 @@ def pilar_alinhado(cena, ponto, modo, profundidade, z=0.0, tolerancia=0.5):
     _dist, a, ux, uy, s = melhor
     fora = {"face externa": -meia, "face interna": meia}.get(modo, 0.0)      # anti-horário: fora é à direita
     return [a[0] + ux * s + uy * fora, a[1] + uy * s - ux * fora], math.degrees(math.atan2(uy, ux))
+
+
+def luminaria_na_parede(cena, ponto, z, alcance=0.8):
+    """(ponto na face, ângulo) da luminária de parede: as costas na face mais perto do clique; None sem parede."""
+    parede = parede_em(cena, QVector3D(ponto[0], ponto[1], z), folga=alcance)
+    if parede is None:
+        return None
+    d = dados(parede)
+    seg, s, lado, _dist = localizar(parede, QVector3D(ponto[0], ponto[1], z))
+    a, ux, uy, comp = _local_na_parede(d, seg)
+    s, meia = min(max(s, 0.0), comp), d["espessura"] / 2 * lado
+    m = _matriz(parede)
+    face = m.map(QVector3D(a[0] + ux * s - uy * meia, a[1] + uy * s + ux * meia, 0.0))
+    v = m.map(QVector3D(uy * lado, -ux * lado, 0.0)) - m.map(QVector3D(0.0, 0.0, 0.0))     # da face para a parede
+    return [face.x(), face.y()], math.degrees(math.atan2(v.y(), v.x())) - 90.0
 
 
 def inserir_vao(cena, historia, tipo, parede, ponto, **extra):
@@ -1257,7 +1282,7 @@ def editar(cena, historia, grupo, **mudancas):
         elif d["tipo"] == "ambiente":
             N.preparar_ambiente(d)
         elif d["tipo"] in PREPARAR:
-            PREPARAR[d["tipo"]](d, tuple(mudancas))
+            PREPARAR[d["tipo"]](cena, d, tuple(mudancas))
         novo = _sob_telhados(cena, _solido(d, grupo.layer, grupo.xform))
         _camada(cena, novo.layer)
         velhos, novos = [grupo], [novo]

@@ -32,6 +32,7 @@ MODOS = {
     "telhado": (2, "clique dois cantos opostos"),
     "escada": (2, "clique o pé da escada e a direção da subida"),
     "rampa": (2, "clique o pé da rampa e a direção da subida"),
+    "luminaria": (1, "clique a posição; arandela e refletor encostam na parede mais próxima"),
     "objeto": (1, "clique a posição"),
     "moldura": (0, "clique os cantos das faces das paredes; Enter termina; clicar no 1º ponto fecha"),
     "cortina": (0, "clique os pontos da parede cortina; Enter termina; clicar no 1º ponto fecha"),
@@ -372,7 +373,7 @@ class FerramentaBIM(Tool):
     @property
     def alignment_points(self):
         """Para a base mostrar o alinhamento: os pontos já clicados e os dos elementos do modelo."""
-        if self.tipo in VAOS or self.tipo == "objeto":
+        if self.tipo in VAOS or self.tipo in ("objeto", "luminaria"):
             return None
         return lambda cena: ([QVector3D(x, y, z) for (x, y), z in zip(self.pontos, self.alturas)]
                              + pontos_de_elementos(cena))
@@ -402,7 +403,7 @@ class FerramentaBIM(Tool):
     def _ajustar(self, ctx):
         """Ponto do cursor com o modo ortogonal e a captura de eixos de parede."""
         p = (ctx.world.x(), ctx.world.y())
-        if self.tipo in VAOS or self.tipo == "objeto":
+        if self.tipo in VAOS or self.tipo in ("objeto", "luminaria"):
             return p
         casca = getattr(self.janela, "_casca", None)
         de = (self.pontos[-1] if self.pontos and self.tipo in DIRECIONAIS and not self.diagonal_span
@@ -500,7 +501,14 @@ class FerramentaBIM(Tool):
         self.pontos.append([float(p[0]), float(p[1])])
         self.alturas.append(z)
         if n and len(self.pontos) == n:
-            onde = {"ponto": self.pontos[0]} if self.tipo in ("pilar", "objeto") else {"pontos": list(self.pontos)}
+            onde = {"ponto": self.pontos[0]} if self.tipo in ("pilar", "objeto", "luminaria") else {"pontos": list(self.pontos)}
+            if self.tipo == "luminaria" and E.N.LU.MODELOS[self.parametros["modelo_luminaria"]][0] == "parede":
+                achada = E.luminaria_na_parede(viewport.scene, self.pontos[0], self._cota())
+                if achada is None:
+                    viewport.flash_status("Luminária de parede: clique perto de uma parede", 5000)
+                    self._limpar()
+                    return
+                onde = {"ponto": achada[0], "angulo": achada[1]}
             if self.tipo == "pilar" and (self.metodo or "").startswith("alinhado: "):
                 try:
                     onde = self._pilar_alinhado()

@@ -82,6 +82,9 @@ LISTAS["Rampas"] = (("rampa",), [*_BASE, ("Forma", lambda d, g, c: d["tipo_rampa
                                  ("Desnível (m)", lambda d, g, c: d["altura"]), ("Inclinação (%)", lambda d, g, c: d["inclinacao_pct"]),
                                  ("Lances", lambda d, g, c: RP.lances(d)[0]), ("Volume (m³)", lambda d, g, c: volume_do_grupo(g)),
                                  ("NBR 9050", lambda d, g, c: "; ".join(RP.avisos(d)) or "atende")])
+LISTAS["Luminárias"] = (("luminaria",), [*_BASE, ("Modelo", lambda d, g, c: d["modelo_luminaria"]), ("Circuito", lambda d, g, c: d["circuito"]),
+                                         ("Altura (m)", lambda d, g, c: round(d["elevacao"], 2)), ("Potência (W)", lambda d, g, c: d["potencia"]),
+                                         ("Fluxo (lm)", lambda d, g, c: d["fluxo"]), ("Cor (K)", lambda d, g, c: d["temperatura_cor"])])
 LISTAS["Ambientes"] = (("ambiente",),
                        [("Número", lambda d, g, c: d["numero"]), ("Nome", lambda d, g, c: d["nome"]),
                         ("Pavimento", lambda d, g, c: _pavimento_de(c, d.get("z", 0.0))),

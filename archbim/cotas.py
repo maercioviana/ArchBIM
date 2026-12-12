@@ -107,6 +107,27 @@ def tracejar_escadas(painter, vp, cena):
     painter.restore()
 
 
+def _camada_visivel(cena, nome):
+    return next((c.visible for c in cena.layers if c.name == nome), True)
+
+
+def simbolos_das_luminarias(painter, vp, cena):
+    """Na planta e na planta de forro, o símbolo das luminárias do pavimento ativo (a maioria fica acima do corte)."""
+    pav = E.pavimento(cena)
+    painter.save()
+    painter.setPen(QPen(QColor(176, 92, 0), 1.4))
+    for g, d in E.todos(cena):
+        if d["tipo"] != "luminaria" or g.hidden or not _camada_visivel(cena, g.layer):
+            continue
+        if not pav["cota"] - 0.5 < d["z"] < pav["cota"] + pav["altura"] - 0.01:
+            continue
+        for linha in E.N.LU.simbolo_no_mundo(g, d):
+            pontos = [vp._world_to_pixel(p) for p in linha]
+            if all(p is not None for p in pontos):
+                painter.drawPolyline([QPointF(p[0], p[1]) for p in pontos])
+    painter.restore()
+
+
 def desenhar(painter, casca):
     """Níveis, marcadores e as cotas do que está selecionado; guarda onde se pode clicar."""
     vp, cena = casca.janela.viewport, casca.cena
@@ -115,6 +136,8 @@ def desenhar(painter, casca):
     em_planta = EL._em_planta(vp.camera)
     if em_planta:
         tracejar_escadas(painter, vp, cena)
+    if em_planta or (not vp.camera.perspective and abs(vp.camera.pitch + math.pi / 2) < 0.02):
+        simbolos_das_luminarias(painter, vp, cena)
     painter.save()
     for g in _selecionados(cena):
         x0, y0, z0, x1, y1, z1 = EL.limites(g)

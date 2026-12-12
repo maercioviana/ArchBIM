@@ -67,7 +67,7 @@ CORTE_FORRO = "Forro ArchBIM"
 #: quantos parâmetros cabem na caixa do topo; o resto fica em «Todos os parâmetros»
 NA_CAIXA = 4
 NA_CAIXA_DE = {"telhado": 7, "moldura": 5, "escada": 10, "guarda": 5, "cortina": 5, "janela_canto": 6,
-               "rampa": 8, "membrana": 5, "malha": 4, "morph": 4, "massa": 3, "subregiao": 3, "divisa": 3, "estacionamento": 4, "trelica": 5, "ambiente": 3}
+               "rampa": 8, "luminaria": 5, "membrana": 5, "malha": 4, "morph": 4, "massa": 3, "subregiao": 3, "divisa": 3, "estacionamento": 4, "trelica": 5, "ambiente": 3}
 #: barra das ferramentas estruturais, depois de Definição padrão, Camada e Método
 BARRA = {"parede": ("referencia", "estrutura", "composicao", "perfil", "espessura", "altura", "forma_topo",
                     "altura_pico", "elevacao"),
@@ -870,6 +870,9 @@ class Casca:
                            ("Furo na laje", "Furo", "furo", self.furo_na_laje),
                            ("Furos da laje selecionada…", "Editar\nfuros", "furos", self.furos_da_laje),
                            ("Ajustar perímetro da laje…", "Ajustar\nperímetro", "perimetro", self.ajustar_perimetro)]),
+                ("Iluminação", [("Luminária", "Luminária", "luminaria", lambda: self.ferramenta("luminaria")),
+                                ("Usar as luminárias como luzes na renderização", "Acender no\nrender", "sol",
+                                 self.acender_luminarias)]),
                 ("Modelos", [("Rodapés e rodatetos (modelos)…", "Rodapés e\nrodatetos", "moldura",
                               lambda: self.modelos_de_moldura()),
                              ("Guarda-corpos e corrimãos (modelos)…", "Guarda-corpos", "guarda",
@@ -1288,6 +1291,8 @@ class Casca:
                     sinal.connect(lambda _=None, f=ler: self._medidas_do_modelo(f()))
                 if chave == "material":                 # o material traz o tipo de degrau e de apoio
                     sinal.connect(lambda _=None, f=ler: self._material_da_escada(f()))
+                if chave == "modelo_luminaria":         # o modelo traz as medidas e a lâmpada dele
+                    sinal.connect(lambda _=None, f=ler: self._modelo_da_luminaria(f()))
                 if chave == "modelo_guarda":
                     sinal.connect(lambda _=None, f=ler, t=tipo: self._medidas_da_guarda(t, f()))
             self.campos[chave], self.iniciais[chave] = ler, ler()
@@ -1461,6 +1466,18 @@ class Casca:
             self.parametros[tipo]["altura_guarda"] = modelo["altura_guarda"]
         self.parametros[tipo]["modelo_guarda"] = nome
         self.modelos_mudaram()
+
+    def _modelo_da_luminaria(self, modelo):
+        self.parametros["luminaria"].update(E.N.LU.medidas(modelo))
+        self.modelos_mudaram()
+
+    def acender_luminarias(self):
+        """Leva as luminárias ligadas para as luzes da renderização."""
+        n, comando = E.N.LU.comando_das_luzes(self.cena, E.todos(self.cena))
+        self.historia.execute(comando)
+        self.janela.viewport.flash_status(
+            f"{n} luz(es) das luminárias na renderização; em Extensões > renderizar, escolha o ambiente de noite" if n
+            else "Não há luminárias visíveis no projeto", 8000)
 
     def usar_guarda(self, nome, metodo):
         self._medidas_da_guarda("guarda", nome)

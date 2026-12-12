@@ -60,6 +60,9 @@ ROTULOS = {
     "banzo_altura": "Banzo: altura (no plano)", "montante_largura": "Montante: largura", "montante_altura": "Montante: altura",
     "diagonal_largura": "Diagonal: largura", "diagonal_altura": "Diagonal: altura",
     "removidos_texto": "Barras removidas (números; ver Editar treliça)", "nos_texto": "Nós deslocados (nó: ds, dz; ...)",
+ "modelo_luminaria": "Modelo da luminária", "haste": "Comprimento do fio ou haste", "no_forro": "Fixar no forro",
+    "potencia": "Potência (W)", "fluxo": "Fluxo luminoso (lm)", "temperatura_cor": "Temperatura de cor (K)",
+    "facho": "Abertura do facho °", "ligada": "Ligada", "circuito": "Circuito",
  "tipo_rampa": "Forma", "inclinacao_pct": "Inclinação %", "desnivel_lance": "Desnível de cada lance (0 = NBR 9050)",
     "patamar_rampa": "Comprimento do patamar", "corpo_rampa": "Corpo",
  "quantidade": "Quantidade de vagas (0 = as que cabem)",
@@ -148,7 +151,7 @@ def extras_de(d):
         saida["comprimento"] = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
         z0, z1 = E.G.cotas(d)
         saida["desnivel"] = z1 - z0
-    if d["tipo"] in ("pilar", "objeto"):
+    if d["tipo"] in ("pilar", "objeto", "luminaria"):
         saida["x"], saida["y"] = d["ponto"]
     if d["tipo"] in E.VAOS:
         saida["posicao"], saida["inverter_face"] = d["posicao"], False

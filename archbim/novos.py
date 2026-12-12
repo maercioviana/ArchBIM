@@ -10,6 +10,7 @@ import math
 from core.triangulate import earcut
 
 from . import geometria as G
+from . import luminaria as LU
 from . import rampa as RP
 from . import trelica as TR
 
@@ -45,11 +46,12 @@ TIPOS["estacionamento"] = ("Linhas de estacionamento", "IfcAnnotation", (0.95, 0
     "largura_pcd": 3.6, "largura_linha": 0.10, "elevacao": 0.0})
 TIPOS["trelica"] = TR.TIPO
 TIPOS["rampa"] = RP.TIPO
+TIPOS["luminaria"] = LU.TIPO
 # zona/room: o volume do recinto, com número, nome e acabamentos para as listas
 TIPOS["ambiente"] = ("Ambiente", "IfcSpace", (0.55, 0.80, 0.55), {
     "nome": "Ambiente", "numero": "", "altura": None, "piso": "", "acab_parede": "", "forro": "", "elevacao": 0.0,
     "area_m2": 0.0, "perimetro_m": 0.0})
-ESCOLHAS = {"curvatura": ("plana", "abóbada", "cúpula"), "modo": ("sólido", "superfície"), **TR.ESCOLHAS, **RP.ESCOLHAS}
+ESCOLHAS = {"curvatura": ("plana", "abóbada", "cúpula"), "modo": ("sólido", "superfície"), **TR.ESCOLHAS, **RP.ESCOLHAS, **LU.ESCOLHAS}
 #: cor de cada camada do terreno, pela primeira palavra do nome
 CORES_CAMADA = {"asfalto": (0.22, 0.22, 0.24, 1.0), "concreto": (0.68, 0.68, 0.66, 1.0),
                 "água": (0.30, 0.52, 0.72, 1.0), "solo": (0.36, 0.26, 0.17, 1.0), "terra": (0.36, 0.26, 0.17, 1.0), "aterro": (0.62, 0.50, 0.34, 1.0),
@@ -501,4 +503,4 @@ def pecas_ambiente(d):
     return [(G.extrusao([(x, y, z0) for x, y in pts], (0.0, 0.0, h)), (0.55, 0.80, 0.55, 0.35))]
 
 
-PECAS = {"rampa": RP.pecas, "ambiente": pecas_ambiente, "trelica": TR.pecas, "estacionamento": pecas_estacionamento, "massa": pecas_massa, "subregiao": pecas_subregiao, "divisa": pecas_divisa, "cortina": pecas_cortina, "membrana": pecas_membrana, "malha": pecas_malha, "morph": pecas_morph}
+PECAS = {"rampa": RP.pecas, "luminaria": LU.pecas, "ambiente": pecas_ambiente, "trelica": TR.pecas, "estacionamento": pecas_estacionamento, "massa": pecas_massa, "subregiao": pecas_subregiao, "divisa": pecas_divisa, "cortina": pecas_cortina, "membrana": pecas_membrana, "malha": pecas_malha, "morph": pecas_morph}

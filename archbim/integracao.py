@@ -29,7 +29,7 @@ PROGRAMAS = {
                  "papel": "detecção de interferências (abre o IFC)"},
 }
 #: camada do DXF de cada tipo de elemento da planta
-CAMADAS_DXF = {"parede": "PAREDES", "pilar": "PILARES", "viga": "VIGAS", "laje": "LAJES", "escada": "ESCADAS", "rampa": "RAMPAS",
+CAMADAS_DXF = {"parede": "PAREDES", "pilar": "PILARES", "viga": "VIGAS", "laje": "LAJES", "escada": "ESCADAS", "rampa": "RAMPAS", "luminaria": "LUMINARIAS",
                "porta": "PORTAS", "janela": "JANELAS", "janela_canto": "JANELAS", "cortina": "PAREDES",
                "divisa": "DIVISA", "ambiente": "AMBIENTES", "estacionamento": "VAGAS", "massa": "MASSAS"}
 
