@@ -56,8 +56,8 @@ NIVELADAS = ("none", "on_face", "grid", "axis", "axis_inference", "alinhado", "p
 CAPTURA_PX = 12
 #: ferramentas cujos pontos ficam todos num plano horizontal: o 1º clique fixa o plano
 PLANAS = ("laje", "telhado", "membrana", "morph", "massa", "subregiao", "divisa", "ambiente")
-#: raios de captura dessas ferramentas: o vértice ganha da aresta perto de um canto
-CAPTURA_VERTICE_PX, CAPTURA_ARESTA_PX = 12.0, 10.0
+#: raio de captura do vértice, o mesmo da vista
+CAPTURA_VERTICE_PX = 12.0
 #: métodos de geometria da barra, o primeiro é o padrão
 _LINEARES = ("poligonal", "retangular", "retangular rotacionado")
 #: furo passante na laje: o contorno desenhado vaza a laje sob ele
@@ -204,7 +204,7 @@ class FerramentaBIM(Tool):
         self.cursor = None
         self.nivel = None      # altura do 1º ponto, quando ele é um ponto do modelo fora do pavimento
         self.alturas, self.cursor_z = [], None      # altura de cada ponto; altura sob o cursor
-        self._raios, self._cota_mostrada = None, None
+        self._cota_mostrada = None
 
     # ---- ciclo -----------------------------------------------------------
     def on_activate(self, viewport) -> None:
@@ -223,10 +223,6 @@ class FerramentaBIM(Tool):
             **{f"alinhado: {a}": f"clique junto à parede ou à borda da laje ({a})" for a in E.ALINHAMENTOS}}.get(
             self.metodo, MODOS[self.tipo][1])
         viewport.flash_status(f"{self.name}: {dica}", 8000)
-        self._raios = None
-        if self.tipo in PLANAS and hasattr(viewport, "snap_threshold_px"):
-            self._raios = (viewport.snap_threshold_px, viewport.edge_snap_threshold_px)
-            viewport.snap_threshold_px, viewport.edge_snap_threshold_px = CAPTURA_VERTICE_PX, CAPTURA_ARESTA_PX
         self._cota_mostrada = None
 
     @property
@@ -251,9 +247,6 @@ class FerramentaBIM(Tool):
 
     def on_deactivate(self, viewport) -> None:
         self._limpar()
-        if getattr(self, "_raios", None):
-            viewport.snap_threshold_px, viewport.edge_snap_threshold_px = self._raios
-            self._raios = None
 
     def on_cancel(self, viewport) -> None:
         self._limpar()

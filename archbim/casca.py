@@ -732,8 +732,13 @@ class Casca:
         self._snaps_antes = ()
         self.acao_snaps = acao("Snaps", "Liga/desliga a captura de pontos; a seta escolhe quais",
                                self.definir_snaps, True)
-        self.acao_snaps.setChecked(len(disabled_snap_toggles()) < len(SNAP_TOGGLES))
+        if len(disabled_snap_toggles()) >= len(SNAP_TOGGLES):
+            # «tudo desligado» vale só até fechar: gravado, parecia defeito na captura da próxima vez
+            set_disabled_snap_toggles(())
+            w._inferences_changed()
         botao(self.acao_snaps, w._inference_menu)
+        w._inference_menu.triggered.connect(lambda _a: self._mostrar_snaps())
+        self._mostrar_snaps()
 
         angulos = QMenu(w)
         self.acao_polar = acao("Polar (F10)", "Rastreamento polar: o traço gruda em múltiplos do ângulo",
@@ -805,6 +810,14 @@ class Casca:
     def unidade_da_regua(self, codigo):
         self.regua.definir(ativa=True, unidade=codigo)
 
+    def _mostrar_snaps(self):
+        """O botão diz quando a captura está toda desligada, também pelo menu."""
+        ligado = len(disabled_snap_toggles()) < len(SNAP_TOGGLES)
+        self.acao_snaps.blockSignals(True)
+        self.acao_snaps.setChecked(ligado)
+        self.acao_snaps.blockSignals(False)
+        self.acao_snaps.setText("Snaps" if ligado else "Snaps DESLIGADOS")
+
     def definir_snaps(self, ligado):
         """Desligar e religar devolve a escolha que estava marcada no menu."""
         if ligado == (len(disabled_snap_toggles()) < len(SNAP_TOGGLES)):
@@ -815,6 +828,9 @@ class Casca:
             self._snaps_antes = disabled_snap_toggles()
             set_disabled_snap_toggles([t.key for t in SNAP_TOGGLES])
         self.janela._inferences_changed()
+        self._mostrar_snaps()
+        if not ligado:
+            self.janela.viewport.flash_status("Captura de pontos e arestas desligada. Clique em Snaps para religar", 6000)
 
     def definir_polar(self, ligado):
         vp = self.janela.viewport
@@ -2130,6 +2146,7 @@ class Casca:
             self.regua.definir(unidade=unidade)
         if snaps is not None:
             set_disabled_snap_toggles(snaps)
+            self._mostrar_snaps()
         AM.aplicar_padroes(self.parametros, AM.ler(self.cena))        # o projeto manda sobre o ambiente
         self.salvar_layout()                                           # o atual guarda a sua arrumação
         QSettings().setValue("archbim/ambiente", nome)

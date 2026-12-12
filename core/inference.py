@@ -34,7 +34,7 @@ from typing import Optional
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QVector3D
 
-from core.snap import (COLOR_NONE, SnapResult, compute_snap,
+from core.snap import (COLOR_NONE, POINT_SNAP_KINDS, SnapResult, compute_snap,
                        disabled_snap_kinds)
 
 
@@ -375,7 +375,7 @@ class InferenceEngine:
             if lock_edge is None:
                 lock_plane = self._hover_lock_plane(px_x, px_y)
         off = disabled_snap_kinds()
-        snap = compute_snap(
+        args = dict(
             candidate_world=world_raw,
             candidate_pixel=(px_x, px_y),
             scene=vp._snap_scene(px_x, px_y),
@@ -423,6 +423,7 @@ class InferenceEngine:
             face_centers=self._face_centers(px_x, px_y),
             disabled_kinds=off,
         )
+        snap = self._closer_than_centre(compute_snap(**args), args, off)
         if snap is not None and snap.kind == "axis" and snap.axis:
             self._sticky_axis = snap.axis
         else:
@@ -435,6 +436,26 @@ class InferenceEngine:
         snap = self._align_snap(snap, tool, start_pt, px_x, px_y)
         snap = self._grid_snap(snap, start_pt)
         return self._limit_snap(snap, tool)
+
+    #: ArchBIM: kinds of a whole object, not of what the cursor is touching.
+    _CENTRES = frozenset(("face_center", "component_origin"))
+
+    def _closer_than_centre(self, snap, args, off):
+        """ArchBIM: the centre of a face and the origin of a component only
+        win when no corner or edge is closer to the cursor: over a narrow
+        face (the top of a wall, a door frame) they took the click of an
+        edge the cursor was right on."""
+        if snap is None or snap.kind not in self._CENTRES:
+            return snap
+        other = compute_snap(**{**args, "face_centers": None,
+                                "disabled_kinds": off | self._CENTRES})
+        if other is None or other.kind not in POINT_SNAP_KINDS:
+            return snap
+        project, cursor = args["world_to_pixel"], args["candidate_pixel"]
+        a, b = project(other.point), project(snap.point)
+        if a is None or b is None:
+            return snap
+        return other if math.dist(a[:2], cursor) + 0.5 < math.dist(b[:2], cursor) else snap
 
     def _perpendicular_snap(self, snap, start_pt, px_x: float, px_y: float):
         """ArchBIM: near the foot of the perpendicular from the segment's start

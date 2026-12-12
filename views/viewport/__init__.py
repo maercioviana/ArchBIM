@@ -265,11 +265,11 @@ class Viewport(InteractionMixin, ValueInputMixin, SnappingMixin, PickingMixin,
         # as the cursor was within 12 px of either end of a short edge,
         # endpoint snap kept firing. It must be tighter — the green dot
         # only lights up right at the vertex.
-        self.snap_threshold_px = 9.0
+        self.snap_threshold_px = 12.0           # ArchBIM: 9 asked for too steady a hand
         # On-edge snap gets a bigger radius than point snaps: an edge is a large
         # linear target, so resting a corner on it (e.g. a door on the floor
         # line) should be forgiving and not slip just outside the face.
-        self.edge_snap_threshold_px = 14.0
+        self.edge_snap_threshold_px = 10.0      # ArchBIM: under the vertex's, so a corner beats its own edges
         self.pick_threshold_px = 8.0
         self.inference_angle_deg = 3.0
 

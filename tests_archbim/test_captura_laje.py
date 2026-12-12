@@ -81,7 +81,7 @@ def test_rotulo_mostra_a_cota_antes_do_clique_e_desliga_ao_sair(cena3d):
     assert texto == "cota +3,00 m" and onde.z() == pytest.approx(3.0)
     c.ferramenta("parede")
     QApplication.processEvents()
-    assert vp.snap_threshold_px == 9 and vp.edge_snap_threshold_px == 14
+    assert vp.snap_threshold_px == 12 and vp.edge_snap_threshold_px == 10      # o mesmo raio em toda ferramenta
 
 
 def test_vertice_ganha_da_aresta_perto_do_canto(cena3d):
@@ -92,3 +92,46 @@ def test_vertice_ganha_da_aresta_perto_do_canto(cena3d):
         snap = _cursor(vp, canto, dx, dy)
         acertos += snap.kind == "endpoint" and (snap.point - canto).length() < 1e-6
     assert acertos >= 4, f"só {acertos} de 5 capturaram o vértice"
+
+
+def test_aresta_ganha_do_centro_de_uma_face_estreita(cena3d):
+    """No topo da parede (15 a 20 cm) o centro da face tomava o lugar do meio e da aresta sob o cursor."""
+    w, c, vp = cena3d
+    for ferramenta in ("parede", "laje"):
+        c.ferramenta(ferramenta)
+        QApplication.processEvents()
+        for alvo, tipos in ((V(2, -0.2, 3), ("midpoint",)), (V(1.8, -0.2, 3), ("on_edge", "midpoint"))):
+            a = min((e for g in c.cena.groups if E.dados(g) for e in g.mesh.edges),
+                    key=lambda e: ((e.v0.position + e.v1.position) / 2 - alvo).length())
+            p = a.v0.position + (a.v1.position - a.v0.position) * (0.5 if len(tipos) == 1 else 0.44)
+            snap = _cursor(vp, p)
+            assert snap.kind in tipos, (ferramenta, snap.kind)
+
+
+def test_captura_toda_desligada_nao_passa_para_a_proxima_abertura(app):
+    from PySide6.QtCore import QSettings
+    from core.snap import SNAP_TOGGLES, disabled_snap_toggles, set_disabled_snap_toggles
+    w, c = abrir_janela()
+    try:
+        c.acao_snaps.setChecked(False)                      # um clique no botão Snaps
+        assert len(disabled_snap_toggles()) == len(SNAP_TOGGLES) and "DESLIGADOS" in c.acao_snaps.text()
+        assert QSettings().value("inference/disabled")
+    finally:
+        fechar_janela(w)
+    w, c = abrir_janela()
+    try:
+        assert not disabled_snap_toggles() and c.acao_snaps.isChecked() and c.acao_snaps.text() == "Snaps"
+        set_disabled_snap_toggles(["midpoint"])             # a escolha de uma ou outra continua guardada
+        w._inferences_changed()
+    finally:
+        fechar_janela(w)
+    w, c = abrir_janela()
+    try:
+        assert disabled_snap_toggles() == {"midpoint"}
+        c.acao_snaps.setChecked(False)
+        c.acao_snaps.setChecked(True)
+        assert disabled_snap_toggles() == {"midpoint"}
+    finally:
+        set_disabled_snap_toggles(())
+        w._inferences_changed()
+        fechar_janela(w)
