@@ -13,6 +13,7 @@ from . import geometria as G
 from . import luminaria as LU
 from . import anotacao_desenho as AD
 from . import rampa as RP
+from . import terreno as TE
 from . import trelica as TR
 
 TIPOS = {
@@ -29,13 +30,14 @@ TIPOS = {
         "curvatura": "plana", "espessura": 0.03, "inclinacao": 0.0, "direcao": 0.0, "flecha": 1.0,
         "elevacao": 0.0}),
     "malha": ("Malha (terreno)", "IfcGeographicElement", (0.55, 0.62, 0.40), {
-        "modo": "sólido", "fundo": 1.0, "camadas": "", "cota_ponto": 0.0, "cotas_texto": "", "elevacao": 0.0}),
+        "modo": "sólido", "fundo": 1.0, "camadas": "", "cota_ponto": 0.0, "cotas_texto": "", "elevacao": 0.0,
+        "curvas": 0.0, "platos": [], "area_m2": 0.0, "corte_m3": 0.0, "aterro_m3": 0.0}),
     "morph": ("Morph", "IfcBuildingElementProxy", (0.80, 0.78, 0.72), {
         "altura": 1.0, "escala_topo": 1.0, "giro_topo": 0.0, "elevacao": 0.0}),
 }
 TIPOS.update({
     "massa": ("Massa", "IfcBuildingElementProxy", (0.62, 0.78, 0.90), {
-        "altura": 9.0, "andares": 3, "elevacao": 0.0}),
+        "altura": 9.0, "andares": 3, "escala_topo": 1.0, "giro_topo": 0.0, "elevacao": 0.0, "area_m2": 0.0}),
     # componente do terreno: faixa de outro material que acompanha o relevo da malha sob ela
     "subregiao": ("Subregião do terreno", "IfcGeographicElement", (0.34, 0.52, 0.24), {
         "camada": "grama", "espessura": 0.03, "passo": 1.0, "elevacao": 0.0}),
@@ -232,6 +234,9 @@ def preparar_malha(d, pedidos=()):
         except ValueError:
             raise ValueError("as cotas são números separados por ponto e vírgula") from None
     d["cotas_texto"] = "; ".join(f"{c:g}" for c in G.cotas(d))
+    natural = _relevo_natural(d)
+    d["area_m2"] = round(TE.area(natural), 2)
+    d["corte_m3"], d["aterro_m3"] = (round(v, 2) for v in (TE.volumes(natural, relevo_de(d)) if d.get("platos") else (0.0, 0.0)))
 
 
 def pecas_malha(d):
@@ -240,8 +245,9 @@ def pecas_malha(d):
     pts = _pontos(d, 3)
     if len({_chave(p) for p in pts}) != len(pts):
         raise ValueError("há pontos repetidos")
-    z0 = d["z"] + d.get("elevacao", 0.0)
-    altura = {_chave(p): z0 + c for p, c in zip(pts, G.cotas(d))}
+    rel = relevo_de(d)
+    pts = [tuple(p) for p in rel["pontos"]]
+    altura = {_chave(p): a for p, a in zip(pts, rel["alturas"])}
     tris = []
     for t in triangulate(MultiPoint(pts)):
         v = [tuple(c) for c in list(t.exterior.coords)[:3]]
@@ -280,11 +286,20 @@ def pecas_morph(d):
         raise ValueError("a escala do topo fica entre 0 (pirâmide) e 20")
     z0 = d["z"] + d.get("elevacao", 0.0)
     z1 = z0 + h
-    cx, cy = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
     giro = math.radians(d.get("giro_topo", 0.0))
+    return [(_tronco(pts, _girado(pts, escala, giro), z0, z1, escala, giro), None)]
+
+
+def _girado(pts, escala, giro):
+    """O contorno ampliado e girado em torno do centro dele."""
+    cx, cy = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
     ca, sa = math.cos(giro), math.sin(giro)
-    topo = [(cx + escala * ((x - cx) * ca - (y - cy) * sa), cy + escala * ((x - cx) * sa + (y - cy) * ca))
-            for x, y in pts]
+    return [(cx + escala * ((x - cx) * ca - (y - cy) * sa), cy + escala * ((x - cx) * sa + (y - cy) * ca)) for x, y in pts]
+
+
+def _tronco(pts, topo, z0, z1, escala, giro):
+    """Faces do sólido entre dois contornos; ``escala`` 0 = termina em ponta, ``giro`` ≠ 0 = lados em triângulos."""
+    cx, cy = topo[0]
     faces = [[(*p, z0) for p in t[::-1]] for t in _triangulos(pts)]
     if escala > 0:
         faces += [[(*p, z1) for p in t] for t in _triangulos(topo)]
@@ -296,10 +311,23 @@ def pecas_morph(d):
             faces.append([(*a, z0), (*b, z0), (*b1, z1), (*a1, z1)])
         else:
             faces += [[(*a, z0), (*b, z0), (*b1, z1)], [(*a, z0), (*b1, z1), (*a1, z1)]]
-    return [(faces, None)]
+    return faces
 
 
 # ---- massa ---------------------------------------------------------------------
+def perfil_da_massa(d, f):
+    """O contorno na fração ``f`` (0 a 1) da altura."""
+    pts = _ccw(_pontos(d, 3))
+    return _girado(pts, 1 + (d.get("escala_topo", 1.0) - 1) * f, math.radians(d.get("giro_topo", 0.0)) * f)
+
+
+def preparar_massa(_cena, d, _pedidos=()):
+    """Área construída: a soma do piso de todos os andares."""
+    n = d.get("andares", 1)
+    if isinstance(n, int) and 1 <= n <= 200:
+        d["area_m2"] = round(sum(abs(_area(perfil_da_massa(d, k / n))) for k in range(n)), 2)
+
+
 def pecas_massa(d):
     pts = _ccw(_pontos(d, 3))
     h, n = d["altura"], d.get("andares", 1)
@@ -309,7 +337,14 @@ def pecas_massa(d):
     z0 = d["z"] + d.get("elevacao", 0.0)
     passo = h / n
     tons = ((0.62, 0.78, 0.90, 0.55), (0.52, 0.70, 0.86, 0.55))
-    return [(G.extrusao([(x, y, z0 + passo * k) for x, y in pts], (0.0, 0.0, passo)), tons[k % 2]) for k in range(n)]
+    escala, giro = d.get("escala_topo", 1.0), math.radians(d.get("giro_topo", 0.0))
+    if not (isinstance(escala, (int, float)) and 0 <= escala <= 20):
+        raise ValueError("a escala do topo fica entre 0 (ponta) e 20")
+    if escala == 1 and not giro:
+        return [(G.extrusao([(x, y, z0 + passo * k) for x, y in pts], (0.0, 0.0, passo)), tons[k % 2]) for k in range(n)]
+    perfis = [perfil_da_massa(d, k / n) for k in range(n + 1)]
+    return [(_tronco(perfis[k], perfis[k + 1], z0 + passo * k, z0 + passo * (k + 1), escala if k == n - 1 else 1.0, giro), tons[k % 2])
+            for k in range(n)]
 
 
 # ---- subregião do terreno ---------------------------------------------------------
@@ -323,6 +358,11 @@ def _terreno_sob(malhas, ponto):
 
 
 def relevo_de(dm):
+    """A superfície como está agora: o levantamento com os platôs."""
+    return TE.com_platos(_relevo_natural(dm), dm.get("platos"))
+
+
+def _relevo_natural(dm):
     z0 = dm["z"] + dm.get("elevacao", 0.0)
     return {"pontos": [list(p[:2]) for p in dm["pontos"]], "alturas": [z0 + c for c in G.cotas(dm)]}
 
@@ -358,21 +398,29 @@ def fixar_relevo(d, malhas):
     d["relevo"] = _terreno_sob(malhas, pts[0])
 
 
+def sobre(dm, subregiao):
+    """A subregião está sobre este terreno?"""
+    return _terreno_sob([dm], _pontos(subregiao, 3)[0]) is not None
+
+
 def pecas_subregiao(d):
     pts = _pontos(d, 3)
     esp, passo = d["espessura"], d["passo"]
     G._positivo(espessura=esp, passo=passo)
     rel, plano = d.get("relevo"), d["z"] + d.get("elevacao", 0.0)
+    tris = _refinar(_triangulos(pts), passo)
     if rel:
+        nos = list({_chave(p): p for t in tris for p in t}.values())        # todos de uma vez: ponto a ponto levava minutos
+        zs = TE.alturas(TE.triangulos(rel), [p[0] for p in nos], [p[1] for p in nos])
+        if any(z != z for z in zs):
+            raise ValueError("a subregião passa dos limites do terreno")
+        altura = {_chave(p): float(z) + esp for p, z in zip(nos, zs)}
+
         def topo(x, y):
-            a = _altura_em(rel, x, y)
-            if a is None:
-                raise ValueError("a subregião passa dos limites do terreno")
-            return a + esp
+            return altura[_chave((x, y))]
     else:
         def topo(x, y):
             return plano + esp
-    tris = _refinar(_triangulos(pts), passo)
     nome = (d.get("camada") or "").split()
     cor = CORES_CAMADA.get(nome[0].lower() if nome else "", COR_PADRAO)
     return [(_laminado(tris, topo, lambda x, y: topo(x, y) - esp), cor)]

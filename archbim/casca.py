@@ -52,6 +52,7 @@ from . import ifc_importar
 from . import laje_paredes as LP
 from . import navegador_pranchas as NP
 from . import aba_integracao
+from . import aba_massa
 from . import aba_anotar
 from . import aba_telhados
 from . import anotacao as AN
@@ -903,6 +904,7 @@ class Casca:
         # cada assunto com menu próprio aparece também na faixa, com os mesmos comandos
         self.menus_proprios = {}
         for aba, grupos in (("Telhados", aba_telhados.grupos(self)),
+                            ("Massa e terreno", aba_massa.grupos(self)),
                             ("Documentação", aba_anotar.grupos(self)),
                             ("Integração", aba_integracao.grupos(self))):
             menu = self.menus_proprios[aba] = QMenu(aba, self.janela)

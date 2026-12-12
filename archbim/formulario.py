@@ -51,7 +51,8 @@ ROTULOS = {
     "camadas": "Camadas (ex.: solo 0.3; aterro 1.2; rocha)", "cota_ponto": "Cota dos próximos pontos (planta)",
     "cotas_texto": "Cota de cada ponto (separadas por ;)", "escala_topo": "Escala do topo (0 = pirâmide)",
     "giro_topo": "Giro do topo °", "andares": "Andares da massa", "camada": "Material (grama, areia, brita, asfalto...)",
-    "passo": "Detalhe máximo da malha", "recuo": "Recuo (afastamento da divisa)", "area_m2": "Área (calculada)",
+    "passo": "Detalhe máximo da malha", "curvas": "Curvas de nível a cada (m; 0 = sem)", "corte_m3": "Corte (m³, calculado)",
+    "aterro_m3": "Aterro (m³, calculado)", "recuo": "Recuo (afastamento da divisa)", "area_m2": "Área (calculada)",
     "perimetro_m": "Perímetro (calculado)", "largura_vaga": "Largura da vaga", "comprimento_vaga": "Comprimento da vaga",
     "angulo_vaga": "Ângulo da vaga ° (0 = paralela)", "pcd": "Vagas PCD (no início)", "largura_pcd": "Largura da vaga PCD",
     "numero": "Número", "piso": "Acabamento do piso", "acab_parede": "Acabamento das paredes", "forro": "Forro",
@@ -138,7 +139,7 @@ def _escolher_cor(linha):
 
 def parametros_de(tipo):
     """Todos os parâmetros editáveis do tipo, com os padrões."""
-    return {**E.TIPOS[tipo][3], **E.COMUNS}
+    return {**E.COMUNS, **E.TIPOS[tipo][3]}
 
 
 def campos_de(tipo, valores=None):

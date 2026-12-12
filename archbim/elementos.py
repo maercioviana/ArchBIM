@@ -158,7 +158,7 @@ def _preparar_anotacao(cena, d, pedidos):
 
 
 #: tipo -> função(cena, dados, mudanças pedidas) chamada ao criar e ao editar
-PREPARAR = {"rampa": lambda _cena, d, pedidos: _guarda_embutida(d, pedidos), "luminaria": _preparar_luminaria,
+PREPARAR = {"massa": N.preparar_massa, "rampa": lambda _cena, d, pedidos: _guarda_embutida(d, pedidos), "luminaria": _preparar_luminaria,
             "anotacao": _preparar_anotacao}
 
 
@@ -319,6 +319,9 @@ def _biblioteca():
         item("Massas", nome, "massa", altura=h, andares=a)
     for mat in ("grama", "areia", "brita", "asfalto", "concreto", "água"):
         item("Subregiões do terreno", mat.capitalize(), "subregiao", camada=mat)
+    item("Massas", "Torre torcida", "massa", altura=45.0, andares=15, giro_topo=60.0)
+    item("Massas", "Torre afunilada", "massa", altura=45.0, andares=15, escala_topo=0.5)
+    item("Malhas e terreno", "Com curvas de nível a cada 1 m", "malha", curvas=1.0)
     item("Linhas de divisa", "Divisa sem recuo", "divisa")
     for modelo, forma, extra in (("Pratt", "duas águas", {}), ("Howe", "duas águas", {}), ("Warren", "duas águas", {}),
                                  ("Warren com montantes", "paralela", {"altura": 1.2}), ("Fink", "duas águas", {}),
@@ -899,6 +902,14 @@ def _grupo(d, pecas, camada, matriz):
         for aresta in malha.edges:
             if sum(id(f) in triangulos for f in aresta.faces) > 1:
                 aresta.soft = True
+    if d["tipo"] == "malha":
+        if d.get("curvas") or d.get("platos"):              # com curvas ou platôs o relevo se lê sem os triângulos
+            for aresta in malha.edges:
+                if sum(id(f) in triangulos for f in aresta.faces) > 1:
+                    aresta.soft = True
+        if d.get("curvas"):
+            for z, p, q in N.TE.curvas(N.relevo_de(d), d["curvas"]):
+                malha.add_edge(QVector3D(*p, z + 0.01), QVector3D(*q, z + 0.01))
     if d["tipo"] == "anotacao":                             # letra e traço não têm contorno
         rotulo = N.AD.ESPECIES[d["especie"]][0]
         for aresta in malha.edges:
@@ -1015,7 +1026,7 @@ def _sem_sobreposicao(vaos):
 
 def _novo_dado(cena, tipo, extra):
     piso = pavimento(cena)
-    d = {"tipo": tipo, "id": uuid.uuid4().hex[:12], **TIPOS[tipo][3], **COMUNS, "z": piso["cota"], **extra}
+    d = {"tipo": tipo, "id": uuid.uuid4().hex[:12], **COMUNS, **TIPOS[tipo][3], "z": piso["cota"], **extra}
     for chave in ("altura", "topo", "base", "teto"):
         if chave in d and d[chave] is None:
             d[chave] = piso["altura"]
@@ -1300,6 +1311,13 @@ def editar(cena, historia, grupo, **mudancas):
         novo = _sob_telhados(cena, _solido(d, grupo.layer, grupo.xform))
         _camada(cena, novo.layer)
         velhos, novos = [grupo], [novo]
+        if d["tipo"] == "malha":                            # as subregiões acompanham o terreno que mudou
+            for g, x in todos(cena):
+                if x["tipo"] == "subregiao" and N.sobre(d, x):
+                    x = dict(x)
+                    N.fixar_relevo(x, [d])
+                    velhos.append(g)
+                    novos.append(_solido(x, g.layer, g.xform))
         if d["tipo"] == "parede":
             vaos = vaos_de(cena, grupo)
             refeitos = [_vao(novo, dict(dados(v))) for v in vaos]

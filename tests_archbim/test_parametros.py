@@ -130,7 +130,7 @@ def test_elemento_da_versao_anterior_ainda_edita(cena):
 
 def test_biblioteca_ampla():
     assert len(E.BIBLIOTECA) > 200
-    assert {t for _c, _n, t, _p in E.BIBLIOTECA} == set(E.TIPOS)
+    assert {t for _c, _n, t, _p in E.BIBLIOTECA} == set(E.TIPOS) - {"anotacao"}      # a anotação nasce na aba Documentação
 
 
 def test_pasta_de_arquivos(tmp_path):

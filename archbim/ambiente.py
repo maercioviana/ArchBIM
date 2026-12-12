@@ -75,7 +75,7 @@ def validar(prefs) -> dict:
     for tipo, params in padroes.items():
         if tipo not in E.TIPOS:
             raise ValueError(f"tipo desconhecido nos padrões: {tipo}")
-        modelo = {**E.TIPOS[tipo][3], **E.COMUNS}
+        modelo = {**E.COMUNS, **E.TIPOS[tipo][3]}
         for nome, valor in params.items():
             if nome not in modelo:
                 raise ValueError(f"{tipo} não tem o parâmetro «{nome}»")
@@ -155,7 +155,7 @@ def angulo(prefs, graus) -> str:
 # ---- ambiente de trabalho --------------------------------------------------------------------
 def perfil_do_usuario(parametros, regua, snaps_off) -> dict:
     """Só o que o usuário mudou em relação ao padrão de cada ferramenta."""
-    base = {t: {**E.TIPOS[t][3], **E.COMUNS} for t in E.TIPOS}
+    base = {t: {**E.COMUNS, **E.TIPOS[t][3]} for t in E.TIPOS}
     mudou = {}
     for tipo, valores in parametros.items():
         dif = {k: v for k, v in valores.items() if k in base[tipo] and v != base[tipo][k] and isinstance(
@@ -176,7 +176,7 @@ def validar_perfil(perfil) -> dict:
     for tipo, valores in perfil.get("parametros", {}).items():
         if tipo not in E.TIPOS or not isinstance(valores, dict):
             raise ValueError(f"tipo desconhecido no ambiente: {tipo}")
-        saida["parametros"][tipo] = {k: v for k, v in valores.items() if k in {**E.TIPOS[tipo][3], **E.COMUNS}}
+        saida["parametros"][tipo] = {k: v for k, v in valores.items() if k in {**E.COMUNS, **E.TIPOS[tipo][3]}}
     return saida
 
 
@@ -185,7 +185,7 @@ def aplicar_perfil(perfil, parametros):
     perfil = validar_perfil(perfil)
     for tipo in parametros:
         parametros[tipo].clear()
-        parametros[tipo].update({**E.TIPOS[tipo][3], **E.COMUNS})
+        parametros[tipo].update({**E.COMUNS, **E.TIPOS[tipo][3]})
     for tipo, valores in perfil["parametros"].items():
         parametros[tipo].update(valores)
     return perfil["regua"], (perfil["snaps_desligados"] if "snaps_desligados" in perfil else None)

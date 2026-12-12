@@ -92,6 +92,13 @@ LISTAS["Ambientes"] = (("ambiente",),
                         ("Pé-direito (m)", lambda d, g, c: d["altura"]), ("Volume (m³)", lambda d, g, c: d["area_m2"] * d["altura"]),
                         ("Piso", lambda d, g, c: d["piso"]), ("Paredes", lambda d, g, c: d["acab_parede"]),
                         ("Forro", lambda d, g, c: d["forro"])])
+LISTAS["Massas"] = (("massa",), [*_BASE, ("Andares", lambda d, g, c: d["andares"]), ("Altura (m)", lambda d, g, c: d["altura"]),
+                                 ("Projeção (m²)", lambda d, g, c: _area_poligono(d)), ("Área construída (m²)", lambda d, g, c: d.get("area_m2", 0.0)),
+                                 ("Volume (m³)", lambda d, g, c: volume_do_grupo(g))])
+LISTAS["Terreno: corte e aterro"] = (("malha",), [*_BASE, ("Área (m²)", lambda d, g, c: d.get("area_m2", 0.0)),
+                                                  ("Platôs", lambda d, g, c: len(d.get("platos") or [])),
+                                                  ("Corte (m³)", lambda d, g, c: d.get("corte_m3", 0.0)), ("Aterro (m³)", lambda d, g, c: d.get("aterro_m3", 0.0)),
+                                                  ("Sobra de terra (m³)", lambda d, g, c: d.get("corte_m3", 0.0) - d.get("aterro_m3", 0.0))])
 LISTAS["Resumo por tipo"] = ((), [])          # montada à parte: contagem e volume de cada tipo
 
 
