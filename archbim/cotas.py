@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QInputDialog
 from tools.select import SelectTool
 
 from . import cortes as CT
+from . import cotas_mover
 from . import elementos as E
 from . import elevacoes as EL
 
@@ -138,6 +139,9 @@ def desenhar(painter, casca):
         tracejar_escadas(painter, vp, cena)
     if em_planta or (not vp.camera.perspective and abs(vp.camera.pitch + math.pi / 2) < 0.02):
         simbolos_das_luminarias(painter, vp, cena)
+    if cotas_mover.desenhar(painter, vp):       # em movimento, a base e o topo ficariam no lugar antigo
+        vp._archbim_alvos = alvos
+        return
     painter.save()
     for g in _selecionados(cena):
         x0, y0, z0, x1, y1, z1 = EL.limites(g)
