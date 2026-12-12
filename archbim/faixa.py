@@ -39,6 +39,8 @@ class Faixa(QTabWidget):
             for a in acoes:
                 b = QToolButton()
                 b.setDefaultAction(a)
+                if a.menu() is not None:
+                    b.setPopupMode(QToolButton.InstantPopup)
                 b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
                 b.setIconSize(QSize(28, 28))
                 b.setAutoRaise(True)

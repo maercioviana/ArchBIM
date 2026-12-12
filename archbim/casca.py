@@ -51,6 +51,7 @@ from . import telhado as TH
 from . import ifc_importar
 from . import laje_paredes as LP
 from . import navegador_pranchas as NP
+from . import aba_telhados
 from . import reforma
 from . import vista as VT
 from .ferramentas import FUROS, METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
@@ -869,8 +870,6 @@ class Casca:
                            ("Furo na laje", "Furo", "furo", self.furo_na_laje),
                            ("Furos da laje selecionada…", "Editar\nfuros", "furos", self.furos_da_laje),
                            ("Ajustar perímetro da laje…", "Ajustar\nperímetro", "perimetro", self.ajustar_perimetro)]),
-                ("Telhados", [("Águas do telhado selecionado…", "Águas", "aguas", self.aguas_do_telhado),
-                              ("Atualizar junções dos telhados", "Atualizar\njunções", "juncoes", self.atualizar_telhados)]),
                 ("Modelos", [("Rodapés e rodatetos (modelos)…", "Rodapés e\nrodatetos", "moldura",
                               lambda: self.modelos_de_moldura()),
                              ("Guarda-corpos e corrimãos (modelos)…", "Guarda-corpos", "guarda",
@@ -882,33 +881,61 @@ class Casca:
                 ("Cortes", [("Ajustar o corte (ângulo e posição)…", "Ajustar\ncorte", "ajustar_corte", self.ajustar_corte),
                             ("Excluir o corte", "Excluir\ncorte", "excluir_corte", self.excluir_corte),
                             ("Cortes 3D (vários planos)…", "Cortes 3D", "corte3d", self.cortes_3d)]),
+                ("Gráficos", [("Linhas finas", "Linhas\nfinas", "linhas_finas", self.acao_linhas_finas),
+                              ("Ver na escala da vista", "Ver na\nescala", "medir", self.ver_na_escala)]),
                 ("Pranchas", [("Compositor de pranchas", "Compositor", "pranchas", "Arquivo/Compositor de folhas"),
                               ("Carimbo da prancha (ABNT)…", "Carimbo", "carimbo", self.editor_de_carimbo),
                               ("Lista de materiais…", "Lista de\nmateriais", "lista", self.lista_de_materiais)])])]
-        menu = QMenu("ArchBIM", self.janela)
-        montadas = []
-        for aba, grupos in abas:
-            prontos = []
-            for grupo, itens in grupos:
-                acoes = []
-                for rotulo, curto, desenho, fn in itens:
-                    a = self._acao(rotulo, desenho, fn, "Ctrl+Shift+T" if fn == self.todos_parametros else None)
-                    if a is not None:
-                        a.setIconText(curto)
-                        a.setToolTip(rotulo)
-                        acoes.append(a)
-                menu.addActions(acoes)
-                menu.addSeparator()
-                prontos.append((grupo, acoes))
-            montadas.append((aba, prontos))
+        self.menu_archbim = QMenu("ArchBIM", self.janela)
+        montadas = [(aba, self._montar_aba(self.menu_archbim, grupos)) for aba, grupos in abas]
+        # cada assunto com menu próprio aparece também na faixa, com os mesmos comandos
+        self.menus_proprios = {}
+        for aba, grupos in (("Telhados", aba_telhados.grupos(self)),):
+            menu = self.menus_proprios[aba] = QMenu(aba, self.janela)
+            montadas.insert(-1, (aba, self._montar_aba(menu, grupos)))
         self.faixa = Faixa(montadas)
         self.barra_faixa.addWidget(self.faixa)
-        self.menu_archbim = menu
-        self.janela.menuBar().insertMenu(self.janela.menuBar().actions()[1], menu)
+        barra = self.janela.menuBar()
+        antes = barra.actions()[1]
+        for menu in (self.menu_archbim, *self.menus_proprios.values()):
+            barra.insertMenu(antes, menu)
         for caminho in ("Ajuda/Procurar atualizações", "Ajuda/Novidades", "Janela/Idioma",
                         "Arquivo/Nova Janela"):
             if caminho in self.menus:
                 self.menus[caminho].setVisible(False)
+
+    def _montar_aba(self, menu, grupos):
+        """Põe os comandos no menu e devolve [(grupo, [QAction])] para a faixa.
+
+        A ação de cada item é uma função, um caminho de menu da base, uma QAction pronta ou uma lista
+        [(rótulo, função)], que vira submenu.
+        """
+        prontos = []
+        for grupo, itens in grupos:
+            acoes = []
+            for rotulo, curto, desenho, fn in itens:
+                if isinstance(fn, QAction):
+                    a = fn
+                elif isinstance(fn, (list, tuple)):
+                    a = QAction(icone(desenho), rotulo, self.janela)
+                    sub = QMenu(rotulo, self.janela)
+                    for nome, executar in fn:
+                        item = executar if isinstance(executar, QAction) else self._acao(nome, "", executar)
+                        if item is not None:
+                            item.setIcon(QIcon())
+                            sub.addAction(item)
+                    a.setMenu(sub)
+                else:
+                    a = self._acao(rotulo, desenho, fn, "Ctrl+Shift+T" if fn == self.todos_parametros else None)
+                if a is not None:
+                    a.setIconText(curto)
+                    if not isinstance(fn, QAction):
+                        a.setToolTip(rotulo)
+                    acoes.append(a)
+            menu.addSection(grupo)
+            menu.addActions(acoes)
+            prontos.append((grupo, acoes))
+        return prontos
 
     # ---- documentação (listas, cotas automáticas, modelos de vista, revisões, publicação) ----------
     def _menu_documentacao(self):
