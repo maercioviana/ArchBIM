@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 
 from core.paths import app_root, user_log_dir
@@ -85,6 +86,29 @@ def listar(pasta, profundidade=4, saldo=None) -> dict:
     return no
 
 
+@contextmanager
+def _como_dxf(caminho):
+    """O DWG convertido num DXF temporário; o DXF, ele mesmo."""
+    if Path(caminho).suffix.lower() == ".dxf":
+        yield Path(caminho)
+        return
+    from formats.dwg_bridge import DwgConverter, discard_temp_dxf, have_dwg_support
+    if not have_dwg_support():
+        raise ValueError("o conversor de DWG não está nesta instalação; salve o desenho como DXF")
+    dxf = DwgConverter().convert(Path(caminho))
+    try:
+        yield dxf
+    finally:
+        discard_temp_dxf(dxf)
+
+
+def unidade_do_cad(caminho) -> float:
+    """Metros por unidade que o desenho sugere; 0 se ele não diz."""
+    from formats.dxf_in import open_document, suggest_unit_scale
+    with _como_dxf(caminho) as dxf:
+        return suggest_unit_scale(open_document(dxf))[0] or 0.0
+
+
 def carregar(caminho, escala=1.0):
     """O arquivo lido numa cena própria; levanta exceção se não der para ler."""
     from core.scene import Scene
@@ -113,6 +137,10 @@ def carregar(caminho, escala=1.0):
     elif ext == ".stl":
         from formats.stl import load_stl
         load_stl(cena, caminho, scale=escala)
+    elif ext in (".dxf", ".dwg"):
+        from formats.dxf_in import load_dxf
+        with _como_dxf(caminho) as dxf:
+            cena.deslocado = load_dxf(cena, dxf, scale=escala, name=caminho.stem).get("offset") or (0.0, 0.0, 0.0)
     else:
         raise ValueError("formato não aceito na biblioteca")
     return cena

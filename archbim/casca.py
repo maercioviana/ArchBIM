@@ -51,6 +51,7 @@ from . import telhado as TH
 from . import ifc_importar
 from . import laje_paredes as LP
 from . import navegador_pranchas as NP
+from . import aba_integracao
 from . import aba_anotar
 from . import aba_telhados
 from . import anotacao as AN
@@ -253,9 +254,9 @@ class Casca:
         self._barra_das_abas()
         self._auxilios()
         self._menu_archbim()
-        self._menu_integracao()
         self._abridores()
         janela._archbim_menu = self.menu_do_botao_direito
+        self._projeto_aberto = None
         self.elevacao_aberta = None
         self.ref_cota, self.campos_cota = "zero", {}
         self.arrastar_corte = cortes.ArrastarCorte(self)     # o primeiro: cotas e régua têm a preferência
@@ -902,10 +903,12 @@ class Casca:
         # cada assunto com menu próprio aparece também na faixa, com os mesmos comandos
         self.menus_proprios = {}
         for aba, grupos in (("Telhados", aba_telhados.grupos(self)),
-                            ("Documentação", aba_anotar.grupos(self))):
+                            ("Documentação", aba_anotar.grupos(self)),
+                            ("Integração", aba_integracao.grupos(self))):
             menu = self.menus_proprios[aba] = QMenu(aba, self.janela)
             montadas.append((aba, self._montar_aba(menu, grupos)))
         self.menu_documentacao = self.menus_proprios["Documentação"]
+        self.menu_integracao = self.menus_proprios["Integração"]
         self.faixa = Faixa(montadas)
         self.barra_faixa.addWidget(self.faixa)
         barra = self.janela.menuBar()
@@ -1118,28 +1121,6 @@ class Casca:
         return arquivos
 
     # ---- integração com os outros programas -------------------------------------------------
-    def _menu_integracao(self):
-        menu = QMenu("Integração", self.janela)
-        abrir = menu.addMenu("Abrir programa")
-        enviar = menu.addMenu("Enviar o modelo para")
-        for nome, info in IT.PROGRAMAS.items():
-            instalado = IT.executavel(nome) is not None
-            a = abrir.addAction(f"{nome}" + ("" if instalado else "  (não instalado)"))
-            a.setEnabled(instalado)
-            a.triggered.connect(lambda _=False, n=nome: self.abrir_parceiro(n))
-            formato = {"ifc": "IFC", "igz": "modelo 3D", "dxf": "planta em DXF"}[info["formato"]]
-            b = enviar.addAction(f"{nome}  ({formato})")
-            b.setEnabled(instalado)
-            b.triggered.connect(lambda _=False, n=nome: self.enviar_para(n))
-        c = menu.addAction("Enviar ao ClashBIM junto com os outros IFC da pasta de troca")
-        c.triggered.connect(lambda: self.enviar_para("ClashBIM", com_outros=True))
-        menu.addSeparator()
-        menu.addAction("Receber da pasta de troca…").triggered.connect(self.receber_da_troca)
-        menu.addAction("Abrir a pasta de troca").triggered.connect(self.abrir_pasta_de_troca)
-        menu.addAction("Programas instalados…").triggered.connect(self.programas_instalados)
-        self.janela.menuBar().insertMenu(self.janela.menuBar().actions()[2], menu)
-        self.menu_integracao = menu
-
     def _nome_do_projeto(self):
         nome = AM.ler(self.cena)["info"]["nome"]
         atual = getattr(self.janela, "_current_path", None)
@@ -1223,6 +1204,11 @@ class Casca:
             self.propriedades.atualizar()
             return
         self._visto = estado
+        aberto = (id(self.cena), getattr(self.janela, "_current_path", None))
+        if aberto != self._projeto_aberto:
+            self._projeto_aberto = aberto
+            if aberto[1]:
+                aba_integracao.conferir(self)
         self.janela.viewport.archbim_linhas_finas = self.acao_linhas_finas.isChecked()
         if not self.combo_escala.lineEdit().hasFocus():        # quem está digitando não perde o texto
             self._mostrar_escala()

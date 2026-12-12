@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt
+from shiboken6 import isValid
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QTabWidget, QToolButton, QVBoxLayout, QWidget
 
 RECOLHIDA = "archbim/faixa_recolhida"
@@ -77,6 +78,8 @@ class Faixa(QTabWidget):
             setas.append(b)
 
         def conferir(*_):
+            if not isValid(barra):              # a janela está fechando
+                return
             for b in setas:                     # as duas aparecem juntas, para a largura não ficar oscilando
                 b.setVisible(barra.maximum() > 0)
             setas[0].setEnabled(barra.value() > 0)
