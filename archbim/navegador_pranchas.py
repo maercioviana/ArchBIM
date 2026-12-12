@@ -1,30 +1,43 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Aba «Navegador» do compositor de pranchas: plantas, forros, elevações, cortes e vistas, arrastáveis.
+"""Aba «Navegador de projetos» do compositor: plantas, forros, elevações, cortes, vistas e documentos, arrastáveis.
 
 Soltar um item na prancha cria um quadro de vista ali. O quadro precisa de uma cena salva: cada item
 ganha a sua (pasta «ArchBIM · pranchas»), com o próprio plano de corte escondido, para que a planta
 do térreo e a do 1º pavimento não dividam o mesmo plano. Arrastar de novo atualiza essa cena.
+Os documentos (listas do projeto e índice de pranchas) viram um quadro de textos e linhas, agrupado.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QMimeData, Qt
-from PySide6.QtGui import QVector3D
+import uuid
+
+from PySide6.QtCore import QEvent, QMimeData, Qt
+from PySide6.QtGui import QFont, QFontMetricsF, QVector3D
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 from core.camera import OrbitCamera
+from core.composition import AddItemCommand, FormaItem, IndiceLaminas, TextoItem
+from core.composition import CompoundCommand as VariosNaPrancha
 from core.history import AddSceneCommand, Command, CompoundCommand
 from core.saved_views import SavedView
 from core.section import SectionPlane
 
 from . import cortes
+from . import documentacao as DOC
 from . import elementos as E
 from . import elevacoes
+from .icones import icone
 
 PASTA = "ArchBIM · pranchas"
+TITULO = "Navegador de projetos"
+INDICE = "Índice de pranchas"
+#: prefixo do item do arrasto que é documento, não cena
+DOCUMENTO = "\x1fdocumento:"
 PLANTA, FORRO = "Planta ArchBIM", "Forro ArchBIM"
 ESCALAS = ("automática", "1:20", "1:25", "1:50", "1:75", "1:100", "1:125", "1:200", "1:500")
 ESCALA_PADRAO = "1:50"
+ICONES = {"planta": "planta", "forro": "planta", "elevacao": "elevacao", "corte": "corte", "3d": "tres_d",
+          "cena": "tres_d", "documento": "lista"}
 VISTAS_3D = (("Perspectiva", "iso"), ("Frontal", "front"), ("Posterior", "back"), ("Esquerda", "left"),
              ("Direita", "right"))
 
@@ -39,7 +52,41 @@ def itens(cena):
         ("Cortes", [(s.name or f"Corte {i + 1}", ("corte", s.uid)) for i, s in enumerate(cortes.cortes(cena))]),
         ("Vistas 3D", [(n, ("3d", n)) for n, _v in VISTAS_3D]),
         ("Vistas salvas", [(v.name, ("cena", v.name)) for v in cena.saved_views if v.folder != PASTA]),
+        ("Documentos", [(n, ("documento", n)) for n in (*DOC.LISTAS, INDICE)]),
     ]
+
+
+def itens_da_lista(nome, cabecalho, linhas, corpo=7.0):
+    """(itens, largura, altura) em mm, a partir de (0, 0): título, moldura e uma coluna de texto por campo."""
+    familia, s = "Arial", corpo * 0.3528 / 100.0 * 0.75          # a escala com que o compositor desenha texto
+    fonte, negrito = QFont(familia), QFont(familia)
+    for f in (fonte, negrito):
+        f.setPixelSize(100)
+    negrito.setBold(True)
+    normal, forte = QFontMetricsF(fonte), QFontMetricsF(negrito)
+    linhas = [[str(v).replace(".", ",") if isinstance(v, float) else str(v) for v in r] for r in linhas] \
+        or [["(nenhum no projeto)"] + [""] * (len(cabecalho) - 1)]
+    grupo, linha_mm, folga = uuid.uuid4().hex, forte.lineSpacing() * s, 1.2
+    y_cab = linha_mm * 1.3 + 2 * folga
+    y_corpo = y_cab + linha_mm + 2 * folga
+    altura = y_corpo + normal.lineSpacing() * s * len(linhas) + folga
+    textos, x = [], folga
+
+    def texto(conteudo, x_, y_, larg, **extra):
+        return TextoItem(x_mm=x_, y_mm=y_, w_mm=larg, text=conteudo, size_pt=corpo, family=familia, group_id=grupo, **extra)
+
+    for i, campo in enumerate(cabecalho):
+        larg = max(forte.horizontalAdvance(campo), *(normal.horizontalAdvance(r[i]) for r in linhas)) * s + 1.0
+        textos.append(texto(campo, x, y_cab + folga, larg, bold=True))
+        textos.append(texto("\n".join(r[i] for r in linhas), x, y_corpo, larg))
+        x += larg + 2 * folga
+    largura = max(x - folga, forte.horizontalAdvance(nome) * s * 1.1 + 4 * folga)
+    moldura = [FormaItem(kind="rect", x_mm=0, y_mm=0, w_mm=largura, h_mm=altura, stroke_mm=0.35, fill=True,
+                         fill_color="#ffffff", group_id=grupo, list_name=f"Lista · {nome}")]
+    moldura += [FormaItem(kind="linea", x_mm=0, y_mm=y, w_mm=largura, h_mm=0, stroke_mm=0.2, group_id=grupo)
+                for y in (y_cab, y_corpo - folga / 2)]
+    titulo = texto(nome.upper(), folga, folga, largura - 2 * folga, bold=True)
+    return moldura + [titulo] + textos, largura, altura
 
 
 class _NovoPlano(Command):
@@ -173,11 +220,15 @@ class AbaNavegador(QWidget):
     def __init__(self, casca, compositor):
         super().__init__()
         self.casca, self.compositor = casca, compositor
+        self.soltou = False             # acabou de soltar um item: a aba fica aberta para o próximo
         self.arrastados = set()         # cenas que saíram desta aba: ao soltar, ganham a escala escolhida
         v = QVBoxLayout(self)
         v.setContentsMargins(2, 2, 2, 2)
-        v.addWidget(QLabel("Arraste para a prancha aberta:"))
+        dica = QLabel("Arraste para a prancha aberta (ou dê dois cliques):")
+        dica.setWordWrap(True)
+        v.addWidget(dica)
         self.arvore = _Arvore(self)
+        self.arvore.itemDoubleClicked.connect(self.inserir)
         v.addWidget(self.arvore, 1)
         h = QHBoxLayout()
         h.addWidget(QLabel("Escala ao soltar:"))
@@ -200,6 +251,7 @@ class AbaNavegador(QWidget):
             for rotulo, chave in lista:
                 i = QTreeWidgetItem(r, [rotulo])
                 i.setData(0, Qt.UserRole, chave)
+                i.setIcon(0, icone(ICONES[chave[0]]))
             r.setExpanded(True)
 
     def showEvent(self, evento):
@@ -207,12 +259,49 @@ class AbaNavegador(QWidget):
         super().showEvent(evento)
 
     def preparar(self, chave):
+        if chave[0] == "documento":
+            return DOCUMENTO + chave[1]
         nome = cena_salva(self.casca.cena, self.casca.historia, tuple(chave))
         if nome:
             self.arrastados.add(nome)
         return nome
 
+    def inserir(self, item, _coluna=0):
+        """Duplo clique: o item entra na prancha aberta sem arrastar."""
+        chave = item.data(0, Qt.UserRole)
+        nome = self.preparar(chave) if chave else None
+        if nome:
+            self.compositor.place_scene_at(nome)
+
+    def colocar_documento(self, nome, x_mm=None, y_mm=None):
+        comp = self.compositor.comp
+        pw, ph = comp.page_size_mm()
+        if nome == INDICE:
+            novos = [IndiceLaminas(title="ÍNDICE DE PRANCHAS")]
+            larg, alt = novos[0].w_mm, novos[0].height_mm(len(self.casca.cena.compositions))
+        else:
+            novos, larg, alt = itens_da_lista(nome, *DOC.listar(self.casca.cena, nome))
+        m = float(comp.margin_mm or 0.0)
+        x = max(m, min((pw / 2 if x_mm is None else x_mm) - larg / 2, pw - m - larg))
+        y = max(m, min((ph / 2 if y_mm is None else y_mm) - alt / 2, ph - m - alt))
+        z = self.compositor._next_z()
+        for i, item in enumerate(novos):
+            item.x_mm, item.y_mm, item.z = item.x_mm + x, item.y_mm + y, z + i
+        if nome == INDICE:
+            novos[0].x_mm, novos[0].y_mm = x, y
+        self.compositor.history.execute(VariosNaPrancha([AddItemCommand(comp, i) for i in novos]))
+        return novos[0]
+
+    def eventFilter(self, _obj, ev):
+        if ev.type() == QEvent.MouseButtonPress:         # clicou na folha: volta a abrir as propriedades
+            self.soltou = False
+        return False
+
     def colocar(self, original, nome, x_mm=None, y_mm=None):
+        if nome.startswith(DOCUMENTO) or nome in self.arrastados:
+            self.soltou = True
+        if nome.startswith(DOCUMENTO):
+            return self.colocar_documento(nome[len(DOCUMENTO):], x_mm, y_mm)
         quadro = original(nome, x_mm, y_mm)
         if quadro is not None and nome in self.arrastados:
             n = escala(self.escala.currentText())
@@ -225,15 +314,28 @@ class AbaNavegador(QWidget):
 
 
 def instalar(casca, compositor):
-    """Põe a aba «Navegador» ao lado de Layout, Itens e Propriedades (uma vez por compositor)."""
+    """Põe a aba «Navegador de projetos» à frente das do compositor (uma vez por compositor)."""
     if getattr(compositor, "archbim_navegador", None) is not None:
         return compositor.archbim_navegador
     aba = AbaNavegador(casca, compositor)
     original = compositor.place_scene_at
     compositor.place_scene_at = lambda nome, x_mm=None, y_mm=None: aba.colocar(original, nome, x_mm, y_mm)
     compositor._pages["navegador"] = aba
-    compositor._page_titles["navegador"] = "Navegador"
-    compositor._place_page("navegador", compositor._tabs)
+    compositor._page_titles["navegador"] = TITULO
+    por_pagina = compositor._place_page
+
+    def por_com_icone(chave, abas, indice=None):
+        """As abas fechadas do compositor mostram só o ícone: sem ele, a aba aparecia em branco."""
+        por_pagina(chave, abas, indice)
+        if chave == "navegador":
+            abas.setTabIcon(abas.indexOf(aba), icone("navegador"))
+    compositor._place_page = por_com_icone
+    mostrar = compositor._show_page
+    # o item novo chamaria a aba de propriedades e esconderia esta no meio da montagem da folha
+    compositor._show_page = lambda chave: None if chave == "props" and aba.soltou else mostrar(chave)
+    compositor._view.viewport().installEventFilter(aba)
+    compositor._place_page("navegador", compositor._tabs, 0)
+    compositor._tabs.setCurrentWidget(aba)
     compositor.archbim_navegador = aba
     aba.encher()
     return aba

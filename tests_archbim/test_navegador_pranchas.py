@@ -20,10 +20,10 @@ def test_aba_ao_lado_de_layout_itens_e_propriedades(janela):
     w, c = janela
     comp = w._ensure_composer()
     titulos = [comp._tabs.tabText(i) for i in range(comp._tabs.count())]
-    assert "Navegador" in titulos and len(titulos) >= 4
-    assert w._ensure_composer() is comp and titulos.count("Navegador") == 1
+    assert NP.TITULO in titulos and len(titulos) >= 4
+    assert w._ensure_composer() is comp and titulos.count(NP.TITULO) == 1
     ramos = [r for r, _l in NP.itens(c.cena)]
-    assert ramos == ["Plantas", "Plantas de forro", "Elevações", "Cortes", "Vistas 3D", "Vistas salvas"]
+    assert ramos == ["Plantas", "Plantas de forro", "Elevações", "Cortes", "Vistas 3D", "Vistas salvas", "Documentos"]
 
 
 def test_cada_planta_tem_o_proprio_plano_e_nao_mexe_na_tela(janela):

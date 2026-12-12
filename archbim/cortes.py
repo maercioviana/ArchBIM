@@ -6,14 +6,15 @@ O lado da normal do plano é o escondido (o de quem olha).
 """
 import math
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPen, QVector3D
-from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt
+from PySide6.QtGui import QColor, QMouseEvent, QPen, QVector3D
+from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout
 
 from core.history import (CompoundCommand, MoveSectionPlanesCommand, PlaceSectionPlaneCommand,
                           ReverseSectionPlaneCommand, RotateSectionPlanesCommand, SetActiveSectionCommand)
 from core.section import SectionPlane, next_symbol
 from tools.base import Tool, ToolContext
+from tools.select import SelectTool
 
 from . import elementos as E
 from . import elevacoes as EL
@@ -252,6 +253,121 @@ def _linha(plano, caixa):
     return [(px + ux * t, py + uy * t) for t in (min(ts) - 0.8, max(ts) + 0.8)]
 
 
+def _na_tela(vista, cena, plano):
+    """As duas pontas da linha de corte em pixels da planta, ou None."""
+    z = E.pavimento(cena)["cota"]
+    tela = [vista._world_to_pixel(QVector3D(x, y, z)) for x, y in _linha(plano, EL.limites(cena))]
+    return None if None in tela else tela
+
+
+def linha_sob(vista, cena, x, y, folga=6.0):
+    """O corte cuja linha (ou seta) passa sob o pixel, só na planta."""
+    if not EL._em_planta(vista.camera):
+        return None
+    for plano in reversed(cortes(cena)):
+        tela = _na_tela(vista, cena, plano)
+        if tela is None:
+            continue
+        (ax, ay), (bx, by) = tela[0][:2], tela[1][:2]
+        comp = math.hypot(bx - ax, by - ay) or 1.0
+        ux, uy = (bx - ax) / comp, (by - ay) / comp
+        t = (x - ax) * ux + (y - ay) * uy
+        d = abs((x - ax) * uy - (y - ay) * ux)
+        if -14 <= t <= comp + 14 and d <= (20.0 if t <= 10 or t >= comp - 10 else folga):     # nas pontas, a seta
+            return plano
+    return None
+
+
+class ArrastarCorte(QObject):
+    """Na planta, com a seta de seleção: pegar a linha de corte e arrastar desloca o corte, sem girar.
+
+    Clique sem arrastar segue para o programa: a parede sob a linha continua selecionável.
+    """
+
+    def __init__(self, casca):
+        super().__init__(casca.janela.viewport)
+        self.casca, self.vp = casca, casca.janela.viewport
+        self.preso = None                   # (plano, pixel do clique, ponto do clique no piso)
+        self.repassando = False
+        self.vp._archbim_corte = None       # (plano sob o cursor, deslocamento em metros)
+        self.vp.installEventFilter(self)
+
+    def _piso(self, p):
+        z = E.pavimento(self.casca.cena)["cota"]
+        return self.vp._ray_hit_plane((p.x(), p.y()), (QVector3D(0, 0, z), Z))
+
+    def _sob(self, p):
+        if not (self.vp.active_tool is None or isinstance(self.vp.active_tool, SelectTool)):
+            return None
+        return linha_sob(self.vp, self.casca.cena, p.x(), p.y())
+
+    def _marcar(self, plano, desloca=0.0):
+        novo = None if plano is None else (plano, desloca)
+        if novo == self.vp._archbim_corte:
+            return
+        if plano is None:
+            self.vp.unsetCursor()
+        self.vp._archbim_corte = novo
+        self.vp.update()
+
+    def _repassar(self, p):
+        self.repassando = True
+        try:
+            for tipo, botoes in ((QEvent.MouseButtonPress, Qt.LeftButton), (QEvent.MouseButtonRelease, Qt.NoButton)):
+                QApplication.sendEvent(self.vp, QMouseEvent(tipo, p, self.vp.mapToGlobal(p), Qt.LeftButton, botoes,
+                                                            Qt.NoModifier))
+        finally:
+            self.repassando = False
+
+    def eventFilter(self, _obj, ev):
+        t = ev.type()
+        if self.repassando:
+            return False
+        if self.preso is None:
+            if t == QEvent.MouseMove and not ev.buttons():
+                plano = self._sob(ev.position())
+                self._marcar(plano)
+                if plano is not None:
+                    self.vp.setCursor(Qt.SizeAllCursor)
+                    return True
+            elif t == QEvent.Leave:
+                self._marcar(None)
+            elif t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton and not ev.modifiers():
+                plano, ponto = self._sob(ev.position()), self._piso(ev.position())
+                if plano is not None and ponto is not None:
+                    self.preso = plano, QPointF(ev.position()), ponto
+                    return True
+            return False
+        plano, inicio, ponto = self.preso
+        if t == QEvent.MouseMove:
+            p = ev.position()
+            if not ev.buttons() & Qt.LeftButton:             # a soltura se perdeu fora da janela
+                self.preso = None
+                self._marcar(None)
+                return False
+            agora = self._piso(p)
+            if agora is not None and math.hypot(p.x() - inicio.x(), p.y() - inicio.y()) >= 4:
+                self._marcar(plano, round(QVector3D.dotProduct(agora - ponto, plano.normal), 2))
+            return True
+        if t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
+            moveu = math.hypot(ev.position().x() - inicio.x(), ev.position().y() - inicio.y()) >= 4
+            agora = self._piso(ev.position())
+            desloca = round(QVector3D.dotProduct(agora - ponto, plano.normal), 2) if moveu and agora is not None else 0.0
+            self.preso = None
+            self._marcar(None)
+            if desloca:
+                self.casca.mover_corte(plano, desloca)
+            elif not moveu:
+                self._repassar(inicio)
+            return True
+        if t in (QEvent.KeyPress, QEvent.ShortcutOverride) and ev.key() == Qt.Key_Escape:
+            ev.accept()
+            self.preso = None
+            self._marcar(None)
+            return True
+        return False
+
+
 def desenhar(g, vista, cena):
     """Na planta, a linha com setas e letra; de frente, a linha vertical dos cortes perpendiculares."""
     camera = vista.camera
@@ -262,15 +378,20 @@ def desenhar(g, vista, cena):
     g.setBrush(Qt.NoBrush)
     caixa = EL.limites(cena)
     z = E.pavimento(cena)["cota"]
+    sob, desloca = getattr(vista, "_archbim_corte", None) or (None, 0.0)
     for plano in cortes(cena):
         letra = plano.symbol or "?"
         if planta:
-            pontas = _linha(plano, caixa)
+            n = plano.normal * (desloca if plano is sob else 0.0)
+            pontas = [(x + n.x(), y + n.y()) for x, y in _linha(plano, caixa)]
             tela = [vista._world_to_pixel(QVector3D(x, y, z)) for x, y in pontas]
             if None in tela:
                 continue
-            g.setPen(QPen(QColor(COR), 1.4, Qt.DashDotLine))
+            g.setPen(QPen(QColor(COR), 3.0 if plano is sob else 1.4, Qt.DashDotLine))
             g.drawLine(QPointF(tela[0][0], tela[0][1]), QPointF(tela[1][0], tela[1][1]))
+            if plano is sob and desloca:
+                EL._rotulo(g, (tela[0][0] + tela[1][0]) / 2 + 8, (tela[0][1] + tela[1][1]) / 2 - 8,
+                           f"{abs(desloca):.2f} m".replace(".", ","), COR)
             for (x, y), q in zip(pontas, tela):
                 r = vista._world_to_pixel(QVector3D(x - plano.normal.x(), y - plano.normal.y(), z))
                 if r is None:

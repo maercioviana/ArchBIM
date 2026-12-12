@@ -99,6 +99,26 @@ def espelhar(cena, historia, grupos, p1, p2, copiar=True):
     return novos
 
 
+def espelhar_vao(cena, historia, grupo, eixo):
+    """Espelha a porta ou janela no próprio vão, pela reta paralela ao eixo do mundo («x» ou «y») que passa
+    pelo centro dela. O batente não sai da parede: só trocam o lado para onde abre ou a dobradiça.
+
+    Em parede inclinada em relação aos eixos vale o eixo mais próximo da direção dela.
+    """
+    d = E.dados(grupo)
+    if not d or d["tipo"] not in E.VAOS:
+        raise ValueError("selecione portas ou janelas")
+    ao_longo = (grupo.xform or QMatrix4x4()).column(0)             # x do vão = direção da parede
+    parede_em_x = abs(ao_longo.x()) >= abs(ao_longo.y())
+    outro = "esquerda" if d.get("sentido") == "direita" else "direita"
+    if parede_em_x == (eixo == "x"):
+        # trocar a face também inverte o x do vão: a dobradiça troca junto para ficar na mesma ponta
+        return E.editar(cena, historia, grupo, lado=-d["lado"], sentido=outro)
+    if d.get("folhas", 1) > 1:
+        raise ValueError(f"com folhas iguais dos dois lados, espelhar em {eixo.upper()} não muda nada")
+    return E.editar(cena, historia, grupo, sentido=outro)
+
+
 def _caixa_do_mundo(g):
     m = g.xform if g.xform is not None else QMatrix4x4()
     pts = [m.map(v.position) for v in g.mesh.vertices]

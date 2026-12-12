@@ -334,6 +334,8 @@ class FerramentaBIM(Tool):
             dx, dy = bx - ax, by - ay
             t = min(max(((x - ax) * dx + (y - ay) * dy) / ((dx * dx + dy * dy) or 1.0), 0.0), 1.0)
             dist = math.hypot(ax + dx * t - x, ay + dy * t - y)
+            if min(t, 1 - t) * math.hypot(dx, dy) <= CAPTURA_VERTICE_PX:
+                t = round(t)            # perto da ponta vale o canto: a aresta em pé daria uns mm abaixo do topo
             if dist <= CAPTURA_VERTICE_PX and (melhor is None or dist < melhor[0]):
                 melhor = (dist, a.z() + (b.z() - a.z()) * t)
         return melhor[1] if melhor else acerto.z()

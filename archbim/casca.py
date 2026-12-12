@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QDockWid
                                QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from core.dimension import Dimension
-from core.history import AddDimensionCommand, CompoundCommand, DeleteDimensionsCommand, DeleteSectionPlanesCommand, PlaceSectionPlaneCommand, SetActiveSectionCommand
+from core.history import AddDimensionCommand, CompoundCommand, DeleteDimensionsCommand, DeleteSectionPlanesCommand, MoveSectionPlanesCommand, PlaceSectionPlaneCommand, SetActiveSectionCommand
 from core.paths import user_log_dir
 from core.section import SectionPlane
 from core.snap import SNAP_TOGGLES, disabled_snap_toggles, set_disabled_snap_toggles
@@ -53,6 +53,7 @@ from . import laje_paredes as LP
 from . import navegador_pranchas as NP
 from . import reforma
 from .ferramentas import FUROS, METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
+from .faixa import Faixa
 from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, extras_de, parametros_de
 from .icones import icone, imagem_programa
 from .mapas import Mapas
@@ -99,6 +100,12 @@ QWidget#caixa QToolButton:hover { background: #eef0f2; border-color: #9fa3a8; }
 QWidget#caixa QToolButton:checked { background: #b9d3ee; border-color: #2f6fb3; }
 QLabel#secao { background: #c7c9cd; font-weight: 600; padding: 3px 6px; }
 QLabel#titulo_info { font-weight: 600; padding: 0 10px; }
+QWidget#faixa_pagina { background: #f1f2f4; }
+QWidget#faixa_pagina QToolButton { color: #1f2327; border: 1px solid transparent; border-radius: 3px; padding: 2px 4px; }
+QWidget#faixa_pagina QToolButton:hover { background: #dbe8f6; border-color: #2f6fb3; }
+QWidget#faixa_pagina QToolButton:pressed { background: #b9d3ee; }
+QLabel#faixa_grupo { color: #5a6066; font-size: 11px; }
+QFrame#faixa_risco { color: #c7c9cd; }
 """
 
 
@@ -229,6 +236,8 @@ class Casca:
         for barra in janela.findChildren(QToolBar):
             barra.hide()
         janela.viewport.setMinimumSize(320, 260)
+        self.barra_faixa = self._barra("Faixa ArchBIM", "ab_faixa")      # o conteúdo vem em _menu_archbim
+        janela.addToolBarBreak(Qt.TopToolBarArea)
         self._barra_padrao()
         self._caixa_informacoes()
         self._caixa_ferramentas()
@@ -243,6 +252,7 @@ class Casca:
         janela._archbim_menu = self.menu_do_botao_direito
         self.elevacao_aberta = None
         self.ref_cota, self.campos_cota = "zero", {}
+        self.arrastar_corte = cortes.ArrastarCorte(self)     # o primeiro: cotas e régua têm a preferência
         self.clique_nas_cotas = cotas.CliqueNasCotas(self)
         self.regua = regua.Regua(self)                     # instalados depois: recebem o clique antes
         self.alt_clique = parametros.AltClique(self)
@@ -309,7 +319,7 @@ class Casca:
         return b
 
     def _barra_padrao(self):
-        b = self._barra("Padrão", "ab_padrao")
+        b = self.barra_padrao = self._barra("Padrão", "ab_padrao")
         for item in (("Novo", "novo", "Arquivo/Novo"), ("Abrir (qualquer formato)", "abrir", self.abrir),
                      ("Salvar", "salvar", "Arquivo/Salvar"), None, ("Desfazer", "desfazer", "Editar/Desfazer"),
                      ("Refazer", "refazer", "Editar/Refazer"), None, ("Planta do pavimento", "planta", self.planta),
@@ -436,6 +446,9 @@ class Casca:
         estado = QSettings().value(self._chave_layout(ambiente))
         if not estado or not self.janela.restoreState(estado):
             return False
+        # arrumação guardada antes da 0.29 não conhece a faixa e a jogava no meio das outras barras
+        self.janela.insertToolBar(self.barra_padrao, self.barra_faixa)
+        self.janela.insertToolBarBreak(self.barra_padrao)
         self._acoplaveis_de_novo()
         return True
 
@@ -741,41 +754,69 @@ class Casca:
         self.janela.viewport.update()
 
     def _menu_archbim(self):
+        """O menu e a faixa saem da mesma lista: [(aba, [(grupo, [(rótulo, texto do botão, ícone, função)])])]."""
+        abas = [
+            ("Projeto", [
+                ("Arquivo", [("Abrir qualquer formato…", "Abrir", "abrir", self.abrir),
+                             ("Exportar IFC (BIM)…", "Exportar\nIFC", "exportar", "Arquivo/Exportar/IFC (BIM)"),
+                             ("Abrir este projeto no IngeTrazo", "Abrir no\nIngeTrazo", "ingetrazo", self.abrir_no_ingetrazo)]),
+                ("Pavimentos", [("Novo pavimento…", "Novo\npavimento", "novo_pavimento", self.novo_pavimento),
+                                ("Pavimentos e níveis…", "Pavimentos\ne níveis", "pavimentos", self.pavimentos)]),
+                ("Configuração", [("Preferências do projeto…", "Preferências", "preferencias", self.preferencias_do_projeto),
+                                  ("Ambiente de trabalho…", "Ambiente de\ntrabalho", "ambiente_trabalho",
+                                   self.ambiente_de_trabalho),
+                                  ("Adicionar pasta de biblioteca…", "Pasta de\nbiblioteca", "pasta", self.adicionar_pasta),
+                                  ("Sobre o ArchBIM", "Sobre", "sobre", self.sobre)])]),
+            ("Elementos", [
+                ("Parâmetros", [("Todos os parâmetros…", "Todos os\nparâmetros", "parametros", self.todos_parametros),
+                                ("Capturar parâmetros (Alt+clique)", "Capturar", "capturar", self.conta_gotas),
+                                ("Aplicar parâmetros (Ctrl+Alt+clique)", "Aplicar", "aplicar", self.seringa)]),
+                ("Modificar", [("Matriz (copiar em série)…", "Matriz", "matriz", self.abrir_matriz),
+                               ("Converter em BIM…", "Converter\nem BIM", "converter", self.converter_em_bim),
+                               ("Apagar elemento selecionado", "Apagar", "apagar", self.apagar)]),
+                ("Portas e janelas", [("Espelhar porta ou janela no eixo X", "Espelhar\nem X", "espelhar_x",
+                                       lambda: self.espelhar_vaos("x")),
+                                      ("Espelhar porta ou janela no eixo Y", "Espelhar\nem Y", "espelhar",
+                                       lambda: self.espelhar_vaos("y"))]),
+                ("Lajes", [("Laje por paredes (seleção)…", "Laje por\nparedes", "laje_paredes", self.laje_por_paredes),
+                           ("Furo na laje", "Furo", "furo", self.furo_na_laje),
+                           ("Furos da laje selecionada…", "Editar\nfuros", "furos", self.furos_da_laje),
+                           ("Ajustar perímetro da laje…", "Ajustar\nperímetro", "perimetro", self.ajustar_perimetro)]),
+                ("Telhados", [("Águas do telhado selecionado…", "Águas", "aguas", self.aguas_do_telhado),
+                              ("Atualizar junções dos telhados", "Atualizar\njunções", "juncoes", self.atualizar_telhados)]),
+                ("Modelos", [("Rodapés e rodatetos (modelos)…", "Rodapés e\nrodatetos", "moldura",
+                              lambda: self.modelos_de_moldura()),
+                             ("Guarda-corpos e corrimãos (modelos)…", "Guarda-corpos", "guarda",
+                              lambda: self.modelos_de_guarda())])]),
+            ("Vistas e documentação", [
+                ("Elevações", [("Nova elevação (marcar na planta)", "Nova\nelevação", "elevacao", self.nova_elevacao),
+                               ("Renomear a elevação aberta…", "Renomear", "renomear", self.renomear_elevacao),
+                               ("Excluir a elevação aberta", "Excluir", "excluir_elevacao", self.excluir_elevacao)]),
+                ("Cortes", [("Ajustar o corte (ângulo e posição)…", "Ajustar\ncorte", "ajustar_corte", self.ajustar_corte),
+                            ("Excluir o corte", "Excluir\ncorte", "excluir_corte", self.excluir_corte),
+                            ("Cortes 3D (vários planos)…", "Cortes 3D", "corte3d", self.cortes_3d)]),
+                ("Pranchas", [("Compositor de pranchas", "Compositor", "pranchas", "Arquivo/Compositor de folhas"),
+                              ("Carimbo da prancha (ABNT)…", "Carimbo", "carimbo", self.editor_de_carimbo),
+                              ("Lista de materiais…", "Lista de\nmateriais", "lista", self.lista_de_materiais)])])]
         menu = QMenu("ArchBIM", self.janela)
-        for rotulo, fn in (("Abrir qualquer formato…", self.abrir), ("Novo pavimento…", self.novo_pavimento),
-                           ("Pavimentos e níveis…", self.pavimentos),
-                           ("Preferências do projeto…", self.preferencias_do_projeto),
-                           ("Ambiente de trabalho…", self.ambiente_de_trabalho),
-                           ("Nova elevação (marcar na planta)", self.nova_elevacao),
-                           ("Renomear a elevação aberta…", self.renomear_elevacao),
-                           ("Excluir a elevação aberta", self.excluir_elevacao),
-                           ("Ajustar o corte (ângulo e posição)…", self.ajustar_corte),
-                           ("Excluir o corte", self.excluir_corte),
-                           ("Cortes 3D (vários planos)…", self.cortes_3d),
-                           ("Capturar parâmetros (Alt+clique)", self.conta_gotas),
-                           ("Aplicar parâmetros (Ctrl+Alt+clique)", self.seringa),
-                           ("Apagar elemento selecionado", self.apagar),
-                           ("Matriz (copiar em série)…", self.abrir_matriz),
-                           ("Converter em BIM…", self.converter_em_bim),
-                           ("Laje por paredes (seleção)…", self.laje_por_paredes),
-                           ("Furo na laje", self.furo_na_laje),
-                           ("Furos da laje selecionada…", self.furos_da_laje),
-                           ("Ajustar perímetro da laje…", self.ajustar_perimetro),
-                           ("Águas do telhado selecionado…", self.aguas_do_telhado),
-                           ("Rodapés e rodatetos (modelos)…", lambda: self.modelos_de_moldura()),
-                           ("Guarda-corpos e corrimãos (modelos)…", lambda: self.modelos_de_guarda()),
-                           ("Lista de materiais…", self.lista_de_materiais),
-                           ("Carimbo da prancha (ABNT)…", self.editor_de_carimbo),
-                           ("Atualizar junções dos telhados", self.atualizar_telhados),
-                           ("Adicionar pasta de biblioteca…", self.adicionar_pasta),
-                           ("Abrir este projeto no IngeTrazo", self.abrir_no_ingetrazo),
-                           ("Sobre o ArchBIM", self.sobre)):
-            menu.addAction(self._acao(rotulo, "retangulo", fn))
-        todos = self._acao("Todos os parâmetros…", "planta", self.todos_parametros, "Ctrl+Shift+T")
-        menu.insertAction(menu.actions()[8], todos)
-        exportar = self.menus.get("Arquivo/Exportar/IFC (BIM)")
-        if exportar is not None:
-            menu.insertAction(menu.actions()[1], exportar)
+        montadas = []
+        for aba, grupos in abas:
+            prontos = []
+            for grupo, itens in grupos:
+                acoes = []
+                for rotulo, curto, desenho, fn in itens:
+                    a = self._acao(rotulo, desenho, fn, "Ctrl+Shift+T" if fn == self.todos_parametros else None)
+                    if a is not None:
+                        a.setIconText(curto)
+                        a.setToolTip(rotulo)
+                        acoes.append(a)
+                menu.addActions(acoes)
+                menu.addSeparator()
+                prontos.append((grupo, acoes))
+            montadas.append((aba, prontos))
+        self.faixa = Faixa(montadas)
+        self.barra_faixa.addWidget(self.faixa)
+        self.menu_archbim = menu
         self.janela.menuBar().insertMenu(self.janela.menuBar().actions()[1], menu)
         for caminho in ("Ajuda/Procurar atualizações", "Ajuda/Novidades", "Janela/Idioma",
                         "Arquivo/Nova Janela"):
@@ -1449,9 +1490,17 @@ class Casca:
         self._editar_selecionados(lambda g: cotas.mudanca(g, qual, valor))
 
     def menu_do_botao_direito(self, menu):
-        """Abrir e fechar a folha das portas e janelas selecionadas, no alto do menu."""
-        vaos = [(g, d) for g in self.cena.selection for d in (E.dados(g),)
-                if d and d["tipo"] in E.VAOS and E.graus_aberta(d["tipo"], d)]
+        """Abrir, fechar e espelhar as portas e janelas selecionadas, no alto do menu."""
+        todos = [(g, d) for g in self.cena.selection for d in (E.dados(g),) if d and d["tipo"] in E.VAOS]
+        if not todos:
+            return
+        inicio = menu.actions()[0] if menu.actions() else None
+        for eixo in "xy":
+            acao = QAction(f"Espelhar no eixo {eixo.upper()}", menu)
+            acao.triggered.connect(lambda _=False, e=eixo: QTimer.singleShot(0, lambda: self.espelhar_vaos(e)))
+            menu.insertAction(inicio, acao)
+        menu.insertSeparator(inicio)
+        vaos = [(g, d) for g, d in todos if E.graus_aberta(d["tipo"], d)]
         if not vaos:
             return
         tipos = {d["tipo"] for _, d in vaos}
@@ -1466,6 +1515,30 @@ class Casca:
                 lambda _=False, a=alvos, x=abrir: QTimer.singleShot(0, lambda: self.abrir_folhas(a, x)))
             menu.insertAction(antes, acao)
         menu.insertSeparator(antes)
+
+    def espelhar_vaos(self, eixo):
+        """Espelha as portas e janelas selecionadas no eixo do mundo, cada uma no próprio vão da parede."""
+        grupos = [g for g in self.cena.selection if (E.dados(g) or {}).get("tipo") in E.VAOS]
+        if not grupos:
+            self.janela.viewport.flash_status("Selecione a porta (ou janela) que quer espelhar", 5000)
+            return
+        novos, erros = [], []
+        for g in grupos:
+            try:
+                novos.append(MD.espelhar_vao(self.cena, self.historia, g, eixo))
+            except ValueError as erro:
+                novos.append(g)
+                erros.append(f"{g.name}: {erro}")
+        self.cena.selection.clear()
+        for g in novos:
+            self.cena.selection.add(g)
+        self._visto = None
+        self.janela.viewport.update()
+        self.atualizar()
+        if erros:
+            self._avisar("\n".join(erros[:8]))
+        else:
+            self.janela.viewport.flash_status(f"{len(novos)} peça(s) espelhada(s) no eixo {eixo.upper()}", 4000)
 
     def abrir_folhas(self, grupos, abrir):
         def mudanca(g):
@@ -2103,6 +2176,10 @@ class Casca:
             return
         try:
             cx, cy = self._centro_da_selecao(grupos)
+            if qual == "espelhar" and all(E.dados(g)["tipo"] in E.VAOS for g in grupos):
+                r = self._perguntar("Espelhar no vão", [("eixo", "Eixo (reta pelo centro da porta ou janela)",
+                                                         ["X", "Y"])])
+                return None if r is None else self.espelhar_vaos(r["eixo"].lower())
             if qual == "espelhar":
                 r = self._perguntar("Espelhar", [("eixo", "Eixo (reta pelo centro da seleção)", ["vertical", "horizontal", "ângulo"]),
                                                  ("ang", "Ângulo do eixo (°), se «ângulo»", 45.0),
@@ -2611,6 +2688,14 @@ class Casca:
         dialogo.accepted.connect(aceitar)
         dialogo.open()
         return dialogo
+
+    def mover_corte(self, plano, desloca):
+        """Desloca o corte ``desloca`` metros no sentido da normal (arrasto da linha na planta)."""
+        E._executar(self.historia, MoveSectionPlanesCommand([plano], plano.normal * desloca))
+        self._visto = None
+        self.atualizar()
+        self.janela.viewport.update()
+        self.janela.viewport.flash_status(f"{plano.name} deslocado {abs(desloca):.2f} m".replace(".", ","), 5000)
 
     def excluir_corte(self):
         plano = self._corte_atual()
