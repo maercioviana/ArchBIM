@@ -13,10 +13,12 @@ import math
 import re
 import unicodedata
 import zipfile
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
+import numpy as np
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
@@ -285,26 +287,50 @@ def fator(base, quando, indice):
     return (1 + indice / 100) ** meses
 
 
-def _dia_util(d):
-    while d.weekday() > 4:
-        d += dt.timedelta(days=1)
-    return d
+def dia_util(inicio, k):
+    """O k-ésimo dia útil a partir de ``inicio`` (0 = o próprio, ou a segunda seguinte)."""
+    return np.busday_offset(inicio, k, roll="forward").astype(object)
 
 
-def cronograma(itens, inicio, equipe=4):
-    """Tarefas em sequência, por etapa, de segunda a sexta: [{..., dias, inicio, fim, datas}]."""
+def indice_do_dia(inicio, d):
+    """Contrário de ``dia_util``; no fim de semana, vale a segunda seguinte."""
+    return int(np.busday_count(dia_util(inicio, 0), d))
+
+
+def cronograma(itens, inicio, equipe=4, ajustes=None):
+    """Tarefas de segunda a sexta: [{..., numero, dias, depois, espera, feito, posicao, livre, inicio, fim, datas}].
+
+    Sem ajustes, uma começa quando a anterior da lista termina. ``ajustes``: {chave: {"dias", "depois" (chaves das
+    que precisam terminar antes), "espera" (dias úteis depois delas, ou do início da obra), "feito" (%)}}.
+    ``posicao`` é o dia útil em que começa, contado do início da obra; ``livre``, o que seria sem a espera.
+    """
     if equipe < 1:
         raise ValueError("a equipe precisa ter pelo menos 1 pessoa")
-    dia = _dia_util(inicio)
-    saida = []
-    for i in sorted(itens, key=lambda i: ETAPAS.index(i["etapa"])):
-        dias = max(1, math.ceil(i["qtd"] * i.get("hh", 0.0) / (equipe * 8) - 1e-9))
-        datas = []
-        for _ in range(dias):
-            datas.append(dia)
-            dia = _dia_util(dia + dt.timedelta(days=1))
-        saida.append({**i, "dias": dias, "inicio": datas[0], "fim": datas[-1], "datas": datas})
-    return saida
+    ajustes = ajustes or {}
+    ordem = sorted(itens, key=lambda i: ETAPAS.index(i["etapa"]))
+    onde = {i["chave"]: n for n, i in enumerate(ordem)}
+    antes = {}
+    for n, i in enumerate(ordem):
+        pedidos = ajustes.get(i["chave"], {}).get("depois")
+        validos = [onde[c] for c in pedidos or () if c in onde]
+        if pedidos is None or (pedidos and not validos):            # sem escolha, ou a escolhida saiu do projeto
+            validos = [n - 1] if n else []
+        antes[n] = validos
+    try:
+        sequencia = list(TopologicalSorter(antes).static_order())
+    except CycleError:
+        raise ValueError("as tarefas ficariam esperando umas pelas outras, em círculo") from None
+    prontas = {}
+    for n in sequencia:
+        i, a = ordem[n], ajustes.get(ordem[n]["chave"], {})
+        dias = a.get("dias") or max(1, math.ceil(i["qtd"] * i.get("hh", 0.0) / (equipe * 8) - 1e-9))
+        livre = max((prontas[p]["posicao"] + prontas[p]["dias"] for p in antes[n]), default=0)
+        posicao = max(livre + a.get("espera", 0), 0)
+        datas = [dia_util(inicio, posicao + k) for k in range(dias)]
+        prontas[n] = {**i, "numero": n + 1, "dias": dias, "depois": [ordem[p]["chave"] for p in antes[n]],
+                      "espera": posicao - livre, "feito": a.get("feito", 0), "posicao": posicao, "livre": livre,
+                      "inicio": datas[0], "fim": datas[-1], "datas": datas}
+    return [prontas[n] for n in range(len(ordem))]
 
 
 def valores(itens, cab):
@@ -323,13 +349,13 @@ def valores(itens, cab):
 
 def por_mes(tarefas):
     """([meses "mm/aaaa"], {chave: {mês: valor}}): o total de cada tarefa repartido pelos dias dela."""
-    meses, linhas = [], {}
+    a, b = min(t["inicio"] for t in tarefas), max(t["fim"] for t in tarefas)
+    meses = [f"{m % 12 + 1:02d}/{m // 12}" for m in range(a.year * 12 + a.month - 1, b.year * 12 + b.month)]
+    linhas = {}
     for t in tarefas:
         linha = linhas[t["chave"]] = {}
         for d in t["datas"]:
             mes = f"{d.month:02d}/{d.year}"
-            if mes not in meses:
-                meses.append(mes)
             linha[mes] = linha.get(mes, 0.0) + t["total"] / t["dias"]
     return meses, linhas
 
@@ -342,29 +368,41 @@ def _br(v):
 
 def _ms_project(tarefas, nome, destino):
     """Cronograma no formato XML que o MS Project (e o ProjectLibre) abre."""
-    def tarefa(uid, titulo, nivel, inicio, fim, dias, resumo, custo, anterior):
-        elo = (f"<PredecessorLink><PredecessorUID>{anterior}</PredecessorUID><Type>1</Type></PredecessorLink>"
-               if anterior else "")
+    def tarefa(uid, titulo, nivel, inicio, fim, dias, resumo, custo, anteriores=(), espera=0, feito=0):
+        # a espera vai em décimos de minuto; sem anterior, vira «não iniciar antes de»
+        elo = f"<PercentComplete>{round(feito)}</PercentComplete>" + ("" if resumo or anteriores else (
+            f"<ConstraintType>4</ConstraintType><ConstraintDate>{inicio.isoformat()}T08:00:00</ConstraintDate>"))
+        elo += "".join(f"<PredecessorLink><PredecessorUID>{a}</PredecessorUID><Type>1</Type>"
+                       f"<LinkLag>{espera * 4800}</LinkLag><LagFormat>7</LagFormat></PredecessorLink>" for a in anteriores)
         return (f"<Task><UID>{uid}</UID><ID>{uid}</ID><Name>{escape(titulo)}</Name><OutlineLevel>{nivel}</OutlineLevel>"
                 f"<Start>{inicio.isoformat()}T08:00:00</Start><Finish>{fim.isoformat()}T17:00:00</Finish>"
                 f"<Duration>PT{dias * 8}H0M0S</Duration><DurationFormat>7</DurationFormat><Summary>{int(resumo)}</Summary>"
                 + ("" if resumo else f"<FixedCost>{round(custo * 100)}</FixedCost>") + elo + "</Task>")
 
-    corpo, uid, anterior = [], 0, None
+    corpo, uid, uids = [], 0, {}
+    for etapa in ETAPAS:                                    # os números antes: um vínculo pode apontar para baixo
+        grupo = [t for t in tarefas if t["etapa"] == etapa]
+        uid += bool(grupo)
+        for t in grupo:
+            uid += 1
+            uids[t["chave"]] = uid
+    uid = 0
     for etapa in ETAPAS:
         grupo = [t for t in tarefas if t["etapa"] == etapa]
         if not grupo:
             continue
         uid += 1
-        corpo.append(tarefa(uid, etapa, 1, grupo[0]["inicio"], grupo[-1]["fim"], sum(t["dias"] for t in grupo), True, 0, None))
+        a, b, dias = min(t["inicio"] for t in grupo), max(t["fim"] for t in grupo), sum(t["dias"] for t in grupo)
+        corpo.append(tarefa(uid, etapa, 1, a, b, indice_do_dia(a, b) + 1, True, 0,
+                            feito=sum(t["dias"] * t["feito"] for t in grupo) / dias))
         for t in grupo:
             uid += 1
-            corpo.append(tarefa(uid, t["servico"], 2, t["inicio"], t["fim"], t["dias"], False, t["total"], anterior))
-            anterior = uid
+            corpo.append(tarefa(uid, t["servico"], 2, t["inicio"], t["fim"], t["dias"], False, t["total"],
+                                [uids[c] for c in t["depois"]], t["espera"], t["feito"]))
     Path(destino).write_text(
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Project xmlns="http://schemas.microsoft.com/project">'
         f"<Name>{escape(nome)}</Name><ScheduleFromStart>1</ScheduleFromStart>"
-        f"<StartDate>{tarefas[0]['inicio'].isoformat()}T08:00:00</StartDate><MinutesPerDay>480</MinutesPerDay>"
+        f"<StartDate>{min(t['inicio'] for t in tarefas).isoformat()}T08:00:00</StartDate><MinutesPerDay>480</MinutesPerDay>"
         f"<MinutesPerWeek>2400</MinutesPerWeek><CurrencySymbol>R$</CurrencySymbol><Tasks>{''.join(corpo)}</Tasks></Project>",
         encoding="utf-8")
 
@@ -373,14 +411,17 @@ def _html(tarefas, cab, destino):
     """Relatório: Gantt por semana, desembolso por mês e curva S (abre no navegador; imprime em PDF)."""
     meses, linhas = por_mes(tarefas)
     total = sum(t["total"] for t in tarefas)
-    comeco = tarefas[0]["inicio"] - dt.timedelta(days=tarefas[0]["inicio"].weekday())
-    semanas = (tarefas[-1]["fim"] - comeco).days // 7 + 1
+    comeco = min(t["inicio"] for t in tarefas)
+    comeco -= dt.timedelta(days=comeco.weekday())
+    semanas = (max(t["fim"] for t in tarefas) - comeco).days // 7 + 1
+    numero = {t["chave"]: str(t["numero"]) for t in tarefas}
     gantt = []
     for t in tarefas:
         a, b = (t["inicio"] - comeco).days / 7, ((t["fim"] - comeco).days + 1) / 7
-        gantt.append(f"<tr><td>{html.escape(t['servico'])}</td><td class=n>{t['dias']}</td><td>{t['inicio']:%d/%m/%Y}</td>"
-                     f"<td>{t['fim']:%d/%m/%Y}</td><td class=g><i style='left:{100 * a / semanas:.2f}%;"
-                     f"width:{max(100 * (b - a) / semanas, .5):.2f}%'></i></td></tr>")
+        gantt.append(f"<tr><td class=n>{t['numero']}</td><td>{html.escape(t['servico'])}</td><td class=n>{t['dias']}</td><td>{t['inicio']:%d/%m/%Y}</td>"
+                     f"<td>{t['fim']:%d/%m/%Y}</td><td>{'; '.join(numero[c] for c in t['depois'])}</td><td class=n>{t['feito']:g}%</td>"
+                     f"<td class=g><i style='left:{100 * a / semanas:.2f}%;width:{max(100 * (b - a) / semanas, .5):.2f}%'>"
+                     f"<b style='width:{t['feito']:g}%'></b></i></td></tr>")
     fisico, acumulado, curva = [], 0.0, []
     for t in tarefas:
         celulas = []
@@ -404,13 +445,13 @@ def _html(tarefas, cab, destino):
     Path(destino).write_text(f"""<!DOCTYPE html><html lang="pt-BR"><meta charset="utf-8"><title>Cronograma físico-financeiro</title>
 <style>body{{font:13px Segoe UI,Arial;margin:24px;color:#222}}table{{border-collapse:collapse;width:100%;margin:8px 0 24px}}
 td,th{{border:1px solid #ccc;padding:3px 6px;text-align:left}}.n{{text-align:right;white-space:nowrap}}.g{{width:45%;position:relative}}
-.g i{{position:absolute;top:4px;bottom:4px;background:#2f6db0}}svg text{{font-size:11px}}@page{{size:A4 landscape}}</style>
+.g i{{position:absolute;top:4px;bottom:4px;background:#7fa8d6;print-color-adjust:exact}}.g b{{display:block;height:100%;background:#2f6db0;print-color-adjust:exact}}svg text{{font-size:11px}}@page{{size:A4 landscape}}</style>
 <h1>Cronograma físico-financeiro</h1>
 <p>{html.escape(cab.get('local', ''))} · projeto: {html.escape(cab['projeto'])} · início da obra: {html.escape(cab['inicio'])} ·
 preços base {html.escape(cab['base'])} corrigidos a {cab.get('indice', 0):g}% ao mês até o início · BDI {cab.get('bdi', 0):g}% ·
 equipe de {cab.get('equipe', 4)} · <b>total R$ {_br(total)}</b></p>
 <p>Produtividades e consumos são estimativas para conferência. Itens sem preço entram com R$ 0,00.</p>
-<h2>Cronograma ({semanas} semanas)</h2><table><tr><th>Serviço</th><th>Dias</th><th>Início</th><th>Término</th><th>Gantt</th></tr>{''.join(gantt)}</table>
+<h2>Cronograma ({semanas} semanas)</h2><table><tr><th>Nº</th><th>Serviço</th><th>Dias</th><th>Início</th><th>Término</th><th>Depois de</th><th>Feito</th><th>Gantt</th></tr>{''.join(gantt)}</table>
 <h2>Físico-financeiro por mês (R$)</h2><table><tr><th>Serviço</th><th>Total</th>{''.join(f'<th>{m}</th>' for m in meses)}</tr>{''.join(fisico)}</table>
 <h2>Desembolso e curva S</h2><table style="width:auto"><tr><th>Mês</th><th>No mês</th><th>Acumulado</th><th>%</th></tr>{''.join(resumo)}</table>
 <svg width="800" height="250" viewBox="0 0 800 250"><path d="M60 20V220H760" fill="none" stroke="#888"/><text x="8" y="24">100%</text>
@@ -418,14 +459,14 @@ equipe de {cab.get('equipe', 4)} · <b>total R$ {_br(total)}</b></p>
                             encoding="utf-8")
 
 
-def gerar(pasta, cab, itens, materiais, nome="Obra"):
+def gerar(pasta, cab, itens, materiais, nome="Obra", ajustes=None):
     """Grava quantitativo, insumos, tomada de preços, orçamento e cronograma na pasta; devolve os arquivos."""
     if not itens:
         raise ValueError("o projeto não tem itens para orçar")
     pasta = Path(pasta)
     pasta.mkdir(parents=True, exist_ok=True)
     com_valor = valores(itens, cab)
-    tarefas = cronograma(com_valor, data(cab["inicio"]), int(cab.get("equipe", 4)))
+    tarefas = cronograma(com_valor, data(cab["inicio"]), int(cab.get("equipe", 4)), ajustes)
     feitos = [DOC.para_csv(["Etapa", "Serviço", "Un.", "Quantidade"],
                            [[i["etapa"], i["servico"], i["un"], round(float(i["qtd"]), 2)] for i in itens],
                            pasta / "quantitativo_servicos.csv"),

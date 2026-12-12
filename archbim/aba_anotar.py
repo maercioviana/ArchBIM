@@ -295,7 +295,8 @@ def grupos(c):
             ("Estilo das anotações…", "Estilo", "parametros", lambda: mudar_estilo(c))]),
         ("Quadros e revisões", [
             ("Listas (quadros)", "Listas", "lista", [(n, lambda n=n: c.lista(n)) for n in DOC.LISTAS]),
-            ("Orçamento e cronograma…", "Orçamento", "orcamento", c.orcamento),
+            ("Orçamento e cronograma…", "Orçamento", "orcamento", lambda: c.orcamento()),
+            ("Cronograma em gráfico de Gantt…", "Cronograma\n(Gantt)", "gantt", c.cronograma),
             ("Modelos de vista…", "Modelos\nde vista", "planta", c.modelos_de_vista),
             ("Revisões…", "Revisões", "revisoes", c.revisoes),
             ("Publicar o projeto…", "Publicar", "exportar", c.publicar)])]

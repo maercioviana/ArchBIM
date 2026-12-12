@@ -2,18 +2,21 @@
 """Janela «Orçamento e cronograma»: quantidades do modelo, preços da tabela do usuário e arquivos de saída."""
 from __future__ import annotations
 
+import copy
 import datetime as dt
+import uuid
 from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout)
+                               QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from core.history import SetPluginDataCommand
 
 from . import elementos as E
 from . import orcamento as O
+from .gantt import Painel
 
 CAMPOS = (("local", "Local da obra (cidade/UF)", ""), ("base", "Mês-base da tabela (mm/aaaa)", ""),
           ("projeto", "Data do projeto (dd/mm/aaaa)", ""), ("inicio", "Início da obra (dd/mm/aaaa)", ""),
@@ -28,11 +31,12 @@ def _decimal(texto):
 
 
 class DialogoOrcamento(QDialog):
-    def __init__(self, pai, cena, historia):
+    def __init__(self, pai, cena, historia, aba=0):
         super().__init__(pai)
         self.cena, self.historia, self.tabela_precos = cena, historia, {}
         self.setWindowTitle("Orçamento e cronograma")
-        self.resize(1050, 640)
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint)
+        self.resize(1280, 700)
         salvo = E.projeto(cena).get("orcamento", {})
         cab = salvo.get("cab", {})
         hoje = dt.date.today()
@@ -59,6 +63,8 @@ class DialogoOrcamento(QDialog):
         for item in salvo.get("manuais", []):
             self._linha(dict(item))
         self.tabela.itemChanged.connect(self._mudou)
+        janela, pagina = caixa, QWidget()
+        caixa = QVBoxLayout(pagina)
         caixa.addWidget(self.tabela)
         caixa.addWidget(QLabel("Quantidades, preços e produtividades podem ser editados. Fundações e instalações não "
                                "estão no modelo: inclua com «Adicionar item». Nenhum preço vem de fábrica."))
@@ -66,15 +72,60 @@ class DialogoOrcamento(QDialog):
         caixa.addWidget(self.total)
         botoes = QHBoxLayout()
         for rotulo, fn in (("Importar tabela de preços…", self.importar), ("Escolher preço da linha…", self.escolher),
-                           ("Adicionar item…", self.adicionar), ("Gerar arquivos…", self.gerar),
-                           ("Salvar e fechar", self.accept)):
+                           ("Adicionar item…", self.adicionar), ("Remover item", self.remover)):
             b = QPushButton(rotulo)
             b.setAutoDefault(False)
-            b.clicked.connect(fn)
+            b.clicked.connect(lambda _=False, f=fn: f())
             botoes.addWidget(b)
         caixa.addLayout(botoes)
+        self.cronograma = Painel(salvo.get("cronograma"))
+        self.abas = QTabWidget()
+        self.abas.addTab(pagina, "Orçamento")
+        self.abas.addTab(self.cronograma, "Cronograma (Gantt)")
+        janela.addWidget(self.abas, 1)
+        fim = QHBoxLayout()
+        fim.addStretch(1)
+        for rotulo, fn in (("Gerar arquivos…", self.gerar), ("Salvar e fechar", self.accept)):
+            b = QPushButton(rotulo)
+            b.setAutoDefault(False)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            fim.addWidget(b)
+        janela.addLayout(fim)
         self._somar()
         self.accepted.connect(self.salvar)
+        self._salvo = copy.deepcopy(self._dados())
+        self.abas.currentChanged.connect(self._atualizar_cronograma)
+        for chave in ("inicio", "equipe"):
+            self.campos[chave].editingFinished.connect(self._atualizar_cronograma)
+        self.abas.setCurrentIndex(aba)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._atualizar_cronograma()
+
+    def _atualizar_cronograma(self, *_):
+        """O cronograma acompanha o início, a equipe, as quantidades e a produtividade."""
+        if self.abas.currentWidget() is not self.cronograma:
+            return
+        try:
+            cab = self.cabecalho()
+            if cab["equipe"] < 1:
+                raise ValueError("a equipe precisa ter pelo menos 1 pessoa")
+        except ValueError as erro:
+            self.cronograma.limpar(erro)
+            return
+        self.cronograma.mostrar(self.itens, O.data(cab["inicio"]), cab["equipe"])
+
+    def reject(self):
+        if self._dados() != self._salvo:
+            r = QMessageBox.question(self, "ArchBIM", "Guardar no projeto as mudanças do orçamento e do cronograma?",
+                                     QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
+            if r == QMessageBox.Cancel:
+                return
+            if r == QMessageBox.Save:
+                self.accept()
+                return
+        super().reject()
 
     # ---- tabela ------------------------------------------------------------------------------------------
     def _linha(self, item):
@@ -196,21 +247,36 @@ class DialogoOrcamento(QDialog):
         qtd, ok = QInputDialog.getDouble(self, "Adicionar item", "Quantidade:", 1.0, 0.0, 1e9, 2)
         if not ok:
             return
-        self._linha({"chave": f"manual {len(self.itens)} {nome.strip()}", "manual": True, "etapa": etapa,
+        self._linha({"chave": f"manual {uuid.uuid4().hex[:8]} {nome.strip()}", "manual": True, "etapa": etapa,
                      "servico": nome.strip(), "un": un.strip(), "qtd": qtd, "hh": 1.0})
         self._somar()
 
+    def remover(self):
+        i = self.tabela.currentRow()
+        if i < 0 or not self.itens[i].get("manual"):
+            QMessageBox.information(self, "ArchBIM", "Selecione um item que você adicionou. Os outros vêm do modelo: "
+                                    "apague o elemento no projeto, ou deixe a quantidade em zero.")
+            return
+        self.cronograma.ajustes.pop(self.itens.pop(i)["chave"], None)
+        self.tabela.removeRow(i)
+        self._somar()
+
     def salvar(self):
-        """Guarda no projeto o que o usuário digitou (preços, códigos, produtividades, itens a mais)."""
+        """Guarda no projeto o que o usuário digitou (preços, códigos, produtividades, itens a mais, cronograma)."""
         d = E.projeto(self.cena)
+        self._salvo = copy.deepcopy(self._dados())
+        d["orcamento"] = copy.deepcopy(self._salvo)
+        E._executar(self.historia, SetPluginDataCommand(E.CHAVE, d))
+
+    def _dados(self):
         extras = lambda i: {k: i[k] for k in ("codigo", "preco", "hh") if k in i}  # noqa: E731
-        d["orcamento"] = {
+        return {
             "cab": {k: w.text().strip() for k, w in self.campos.items()},
             "itens": {i["chave"]: {**extras(i), **({"qtd": i["qtd"]} if i.get("qtd_manual") else {}),
                                    **({"qtd_manual": True} if i.get("qtd_manual") else {})}
                       for i in self.itens if not i.get("manual")},
-            "manuais": [i for i in self.itens if i.get("manual")]}
-        E._executar(self.historia, SetPluginDataCommand(E.CHAVE, d))
+            "manuais": [i for i in self.itens if i.get("manual")],
+            "cronograma": self.cronograma.ajustes}
 
     def gerar(self, pasta=None):
         try:
@@ -219,7 +285,8 @@ class DialogoOrcamento(QDialog):
                 pasta = QFileDialog.getExistingDirectory(self, "Pasta para os arquivos")
             if not pasta:
                 return None
-            arquivos = O.gerar(pasta, cab, self.itens, O.insumos(self.cena, self.itens))
+            arquivos = O.gerar(pasta, cab, self.itens, O.insumos(self.cena, self.itens),
+                                ajustes=self.cronograma.ajustes)
         except (ValueError, OSError) as erro:
             QMessageBox.warning(self, "ArchBIM", str(erro))
             return None

@@ -1064,8 +1064,11 @@ class Casca:
                 camada.visible = camada.name.split(" · ", 1)[1] == titulo
         self.cena.version += 1
 
-    def orcamento(self):
-        dialogo = orcamento_ui.DialogoOrcamento(self.janela, self.cena, self.historia)
+    def cronograma(self):
+        return self.orcamento(aba=1)
+
+    def orcamento(self, aba=0):
+        dialogo = orcamento_ui.DialogoOrcamento(self.janela, self.cena, self.historia, aba)
         dialogo.setAttribute(Qt.WA_DeleteOnClose)
         dialogo.open()
         return dialogo
