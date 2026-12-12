@@ -133,6 +133,11 @@ def parametros_de(tipo):
     return {**E.TIPOS[tipo][3], **E.COMUNS}
 
 
+def campos_de(tipo):
+    """Os parâmetros que cabem num campo; listas e dicionários (barras da treliça) têm editor próprio."""
+    return {k: v for k, v in parametros_de(tipo).items() if not isinstance(v, (list, dict))}
+
+
 def extras_de(d):
     """Medidas do próprio elemento, além dos parâmetros do tipo: {chave: valor atual}."""
     saida = {}
@@ -158,7 +163,7 @@ class DialogoParametros(QDialog):
         self.leitores, self.iniciais, self.widgets = {}, {}, {}
         pagina = QWidget()
         form = QFormLayout(pagina)
-        lista = [(k, v, valores.get(k, v)) for k, v in parametros_de(tipo).items()]
+        lista = [(k, v, valores.get(k, v)) for k, v in campos_de(tipo).items()]
         lista += [(k, False if isinstance(v, bool) else 0.0, v) for k, v in (extras or {}).items()]
         for chave, padrao, valor in lista:
             if chave == "fechada" and extras is None:

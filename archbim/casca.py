@@ -58,6 +58,7 @@ from .faixa import Faixa
 from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, extras_de, parametros_de
 from .icones import icone, imagem_programa
 from .mapas import Mapas
+from .painel_propriedades import Painel as PainelPropriedades
 from .materiais import DialogoMateriais
 
 CORTE_PLANTA = "Planta ArchBIM"
@@ -99,6 +100,8 @@ QWidget#caixa QToolButton { text-align: left; border: 1px solid transparent; bor
 QWidget#caixa QToolButton { padding: 1px 3px; }
 QWidget#caixa QToolButton:hover { background: #eef0f2; border-color: #9fa3a8; }
 QWidget#caixa QToolButton:checked { background: #b9d3ee; border-color: #2f6fb3; }
+QToolButton#assunto { background: #c7c9cd; border: 0; font-weight: 600; padding: 3px 4px; text-align: left; }
+QToolButton#assunto:hover { background: #b9d3ee; }
 QLabel#secao { background: #c7c9cd; font-weight: 600; padding: 3px 6px; }
 QLabel#titulo_info { font-weight: 600; padding: 0 10px; }
 QWidget#faixa_pagina { background: #f1f2f4; }
@@ -450,6 +453,13 @@ class Casca:
         # arrumação guardada antes da 0.29 não conhece a faixa e a jogava no meio das outras barras
         self.janela.insertToolBar(self.barra_padrao, self.barra_faixa)
         self.janela.insertToolBarBreak(self.barra_padrao)
+        if "ab_propriedades".encode("utf-16-be") not in bytes(estado):      # arrumação anterior à 0.30
+            prop, bib = self.docks["prop"], self.docks["bib"]
+            prop.setFloating(False)
+            self.janela.addDockWidget(self.janela.dockWidgetArea(bib) or Qt.RightDockWidgetArea, prop)
+            self.janela.tabifyDockWidget(bib, prop)
+            prop.show()
+            prop.raise_()
         self._acoplaveis_de_novo()
         return True
 
@@ -511,15 +521,23 @@ class Casca:
         w.splitDockWidget(nav, bib, Qt.Vertical)
         ref = self._dock("Reforma", "ab_reforma", self._paleta_reforma(), Qt.RightDockWidgetArea)
         w.tabifyDockWidget(bib, ref)
-        bib.raise_()
+        self.propriedades = PainelPropriedades(self)
+        prop = self._dock("Propriedades", "ab_propriedades", self.propriedades, Qt.RightDockWidgetArea)
+        w.tabifyDockWidget(bib, prop)
+        prop.raise_()                              # embaixo do navegador, os dois à vista
+        acao = prop.toggleViewAction()
+        acao.setShortcut(QKeySequence("Ctrl+Alt+P"))
+        w.addAction(acao)
         anterior = nav
         for nome in ("tray_properties", "tray_layers", "tray_bim"):
             if nome in existentes:
                 w.addDockWidget(Qt.RightDockWidgetArea, existentes[nome])
                 w.tabifyDockWidget(anterior, existentes[nome])
                 existentes[nome].show()
+        if "tray_properties" in existentes:        # o painel da base fala de malha, não de BIM
+            existentes["tray_properties"].setWindowTitle("Geometria")
         nav.raise_()
-        self.docks = {"nav": nav, "bib": bib, **existentes}
+        self.docks = {"nav": nav, "bib": bib, "prop": prop, **existentes}
         w.resizeDocks([nav, bib], [270, 270], Qt.Horizontal)
         self._encher_biblioteca()
 
@@ -1179,6 +1197,7 @@ class Casca:
                   len(self.cena.section_planes), tuple(v.name for v in self.cena.saved_views),
                   tuple((c.name, len(c.frames)) for c in self.cena.compositions))
         if estado == self._visto:
+            self.propriedades.atualizar()
             return
         self._visto = estado
         self.janela.viewport.archbim_linhas_finas = self.acao_linhas_finas.isChecked()
@@ -1202,6 +1221,7 @@ class Casca:
         self.barra_edicao.setVisible(self.selecionado is not None)
         self._encher_navegador(pavs)
         self.mapas.encher()
+        self.propriedades.atualizar()
 
     def _montar_info(self, tipo, valores, titulo, editando):
         pagina = QWidget(objectName="info")
