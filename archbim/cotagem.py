@@ -13,6 +13,8 @@ from . import elementos as E
 
 MODOS = ("externas", "internas", "ambas")
 PREFIXO = "Cotas · "
+#: camadas que pertencem a uma vista: «prefixo + título da aba»
+PREFIXOS_DA_VISTA = (PREFIXO, "Anotações · ")
 #: segunda linha (cota total) além da cadeia
 _PASSO = 0.5
 #: distância da 1ª linha de cota à fachada, em mm de papel (0,80 m em 1:50)

@@ -152,8 +152,14 @@ def _preparar_luminaria(cena, d, pedidos):
     N.LU.preparar(d, pedidos, cota_do_forro(cena, piso, 0.0) - d["z"])
 
 
+def _preparar_anotacao(cena, d, pedidos):
+    from . import anotacao
+    anotacao.preparar(cena, d, pedidos)
+
+
 #: tipo -> função(cena, dados, mudanças pedidas) chamada ao criar e ao editar
-PREPARAR = {"rampa": lambda _cena, d, pedidos: _guarda_embutida(d, pedidos), "luminaria": _preparar_luminaria}
+PREPARAR = {"rampa": lambda _cena, d, pedidos: _guarda_embutida(d, pedidos), "luminaria": _preparar_luminaria,
+            "anotacao": _preparar_anotacao}
 
 
 def _preparar_moldura(d, mudou=()):
@@ -459,7 +465,8 @@ def dados(grupo):
 
 
 def todos(cena):
-    return [(g, dados(g)) for g in cena.groups if dados(g)]
+    """[(grupo, dados)] do que é construído; as anotações ficam em ``anotacao.todas``."""
+    return [(g, d) for g, d in ((g, dados(g)) for g in cena.groups) if d and d["tipo"] != "anotacao"]
 
 
 def por_id(cena, ident):
@@ -892,6 +899,10 @@ def _grupo(d, pecas, camada, matriz):
         for aresta in malha.edges:
             if sum(id(f) in triangulos for f in aresta.faces) > 1:
                 aresta.soft = True
+    if d["tipo"] == "anotacao":                             # letra e traço não têm contorno
+        rotulo = N.AD.ESPECIES[d["especie"]][0]
+        for aresta in malha.edges:
+            aresta.soft = True
     g = Group(malha, name=d.get("nome") or rotulo)
     g.ext = {CHAVE: d}
     g.ifc = {"class": classe, "name": g.name}
@@ -920,6 +931,9 @@ def _solido(d, camada, matriz=None, vizinhos=()):
                          lado=-1 if d.get("face") == "direita" else 1)
     elif tipo == "telhado":
         pecas = T.pecas_telhado(d, vizinhos) if _montado(d) else [(T.volume(d), None)]
+    elif tipo == "anotacao":
+        from . import anotacao
+        pecas = anotacao.pecas(d)
     elif tipo in N.PECAS:
         pecas = N.PECAS[tipo](d)
     elif tipo in ("parede", "laje", "viga"):

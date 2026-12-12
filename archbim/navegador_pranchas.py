@@ -27,6 +27,7 @@ from . import documentacao as DOC
 from . import elementos as E
 from . import elevacoes
 from . import vista as VT
+from .cotagem import PREFIXOS_DA_VISTA
 from .icones import icone
 
 PASTA = "ArchBIM · pranchas"
@@ -175,6 +176,10 @@ def cena_salva(cena, historia, chave):
         nome, cam = f"3D · {qual}", _camera(cena, dict(VISTAS_3D)[qual])
     vista = SavedView.capture(nome, cena, cam)
     vista.folder = PASTA
+    # cotas automáticas e anotações: só as da própria vista, seja qual for a aba aberta
+    da_vista = [c.name for c in cena.layers if c.name.startswith(PREFIXOS_DA_VISTA)]
+    vista.hidden_layers = [c for c in vista.hidden_layers if c not in da_vista] + [
+        c for c in da_vista if c.split(" · ", 1)[1] != nome]
     vista.section = {**(vista.section or {}), "active": plano.uid if plano else None}
     vista.section.pop("box", None)
     velha = next((v for v in cena.saved_views if v.name == nome), None)

@@ -422,8 +422,11 @@ class SectionPlaneMixin:
                     del reaches[k]
                 reach = reaches[ident] = PlaneReach(
                     idx.tri_v0, idx.tri_e1, idx.tri_e2, n)
+            from archbim.anotacao_vista import material    # ArchBIM: ambiente não é cortado
+            solido = material(idx)
+            vis = idx.ent_vis if solido is None else idx.ent_vis & solido
             segs, rows = cut_chords(idx.tri_v0, idx.tri_e1, idx.tri_e2, n, o,
-                                    idx.ent_vis[idx.tri_ent], rows=True,
+                                    vis[idx.tri_ent], rows=True,
                                     reach=reach)
             if segs is not None:
                 sc = self.scene

@@ -168,6 +168,8 @@ class Painel(QWidget):
             c._medidas_do_modelo(valor)
         elif chave == "material" and tipo == "escada":
             c._material_da_escada(valor)
+        elif chave == "modelo_luminaria":
+            c._modelo_da_luminaria(valor)
         elif chave == "modelo_guarda":
             c._medidas_da_guarda(tipo, valor)
         c._visto = None                         # a barra do topo acompanha
@@ -182,7 +184,7 @@ class Painel(QWidget):
         self._cabecalho([(f"{E.TIPOS[t][0]} ({len(alvos[t])})", t) for t in tipos], tipos.index(self.filtro),
                         self.filtro, d, True)
         linhas = {}
-        for chave, padrao in campos_de(self.filtro).items():
+        for chave, padrao in campos_de(self.filtro, d).items():
             w, ler, _s = campo(chave, padrao, d.get(chave, padrao), self.filtro)
             self._linha(linhas, chave, w, ler, any(x.get(chave, padrao) != d.get(chave, padrao) for x in todos[1:]))
         if len(todos) == 1:
@@ -190,7 +192,7 @@ class Painel(QWidget):
                 w, ler, _s = campo(chave, False if isinstance(valor, bool) else 0.0, valor, self.filtro)
                 self._linha(linhas, chave, w, ler)
         base, topo = cotas.cotas(self.grupos[0])
-        for chave, valor in (("cota_base", base), ("cota_topo", topo)):
+        for chave, valor in (("cota_base", base), ("cota_topo", topo)) if self.filtro != "anotacao" else ():
             w = QDoubleSpinBox()
             w.setRange(-1000, 1000)
             w.setDecimals(3)

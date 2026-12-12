@@ -68,7 +68,7 @@ def texto(cena, g, z):
 
 
 def _selecionados(cena):
-    return [g for g in list(cena.selection) if hasattr(g, "ext") and E.dados(g)][:12]
+    return [g for g in list(cena.selection) if hasattr(g, "ext") and (E.dados(g) or {}).get("tipo", "anotacao") != "anotacao"][:12]
 
 
 def acima_do_corte(grupo, z_corte):

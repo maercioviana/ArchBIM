@@ -51,12 +51,14 @@ from . import telhado as TH
 from . import ifc_importar
 from . import laje_paredes as LP
 from . import navegador_pranchas as NP
+from . import aba_anotar
 from . import aba_telhados
+from . import anotacao as AN
 from . import reforma
 from . import vista as VT
 from .ferramentas import FUROS, METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
 from .faixa import Faixa
-from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, extras_de, parametros_de
+from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, campos_de, extras_de, parametros_de
 from .icones import icone, imagem_programa
 from .mapas import Mapas
 from .painel_propriedades import Painel as PainelPropriedades
@@ -252,7 +254,6 @@ class Casca:
         self._auxilios()
         self._menu_archbim()
         self._menu_integracao()
-        self._menu_documentacao()
         self._abridores()
         janela._archbim_menu = self.menu_do_botao_direito
         self.elevacao_aberta = None
@@ -667,7 +668,14 @@ class Casca:
             self._mostrar_escala()
             return
         if abs(n - VT.escala(self.cena, que, qual)) > 1e-9:
-            E._executar(self.historia, VT.comando_escala(self.cena, que, qual, n))
+            try:                                     # as anotações da vista mudam de tamanho no mesmo passo
+                i = self.barra_vistas.currentIndex()
+                notas = AN.comandos_de_atualizar(self.cena, AN.PREFIXO + self.barra_vistas.tabText(i), n) if i >= 0 else []
+                E._executar(self.historia, CompoundCommand([VT.comando_escala(self.cena, que, qual, n), *notas]))
+            except ValueError as erro:
+                self._avisar(f"A escala não mudou: {erro}.")
+                self._mostrar_escala()
+                return
             self.janela.viewport.flash_status(f"Escala da vista: {VT.texto(n)}", 4000)
             self._visto = None
             self.janela.viewport.update()
@@ -877,7 +885,7 @@ class Casca:
                               lambda: self.modelos_de_moldura()),
                              ("Guarda-corpos e corrimãos (modelos)…", "Guarda-corpos", "guarda",
                               lambda: self.modelos_de_guarda())])]),
-            ("Vistas e documentação", [
+            ("Vistas", [
                 ("Elevações", [("Nova elevação (marcar na planta)", "Nova\nelevação", "elevacao", self.nova_elevacao),
                                ("Renomear a elevação aberta…", "Renomear", "renomear", self.renomear_elevacao),
                                ("Excluir a elevação aberta", "Excluir", "excluir_elevacao", self.excluir_elevacao)]),
@@ -893,9 +901,11 @@ class Casca:
         montadas = [(aba, self._montar_aba(self.menu_archbim, grupos)) for aba, grupos in abas]
         # cada assunto com menu próprio aparece também na faixa, com os mesmos comandos
         self.menus_proprios = {}
-        for aba, grupos in (("Telhados", aba_telhados.grupos(self)),):
+        for aba, grupos in (("Telhados", aba_telhados.grupos(self)),
+                            ("Documentação", aba_anotar.grupos(self))):
             menu = self.menus_proprios[aba] = QMenu(aba, self.janela)
-            montadas.insert(-1, (aba, self._montar_aba(menu, grupos)))
+            montadas.append((aba, self._montar_aba(menu, grupos)))
+        self.menu_documentacao = self.menus_proprios["Documentação"]
         self.faixa = Faixa(montadas)
         self.barra_faixa.addWidget(self.faixa)
         barra = self.janela.menuBar()
@@ -941,22 +951,6 @@ class Casca:
         return prontos
 
     # ---- documentação (listas, cotas automáticas, modelos de vista, revisões, publicação) ----------
-    def _menu_documentacao(self):
-        menu = QMenu("Documentação", self.janela)
-        listas = menu.addMenu("Listas (quadros)")
-        for nome in DOC.LISTAS:
-            listas.addAction(nome).triggered.connect(lambda _=False, n=nome: self.lista(n))
-        menu.addAction("Cotas automáticas (planta, elevação ou corte)…").triggered.connect(self.cotas_automaticas)
-        menu.addAction("Cotar paredes automaticamente").triggered.connect(self.cotar_paredes)
-        menu.addAction("Orçamento e cronograma…").triggered.connect(self.orcamento)
-        menu.addAction("Modelos de vista…").triggered.connect(self.modelos_de_vista)
-        menu.addSeparator()
-        menu.addAction("Revisões…").triggered.connect(self.revisoes)
-        menu.addAction("Publicar o projeto…").triggered.connect(self.publicar)
-        bar = self.janela.menuBar()
-        bar.insertMenu(bar.actions()[3], menu)
-        self.menu_documentacao = menu
-
     def lista(self, nome):
         """Mostra a lista numa tabela, com «Exportar CSV…»."""
         cab, linhas = DOC.listar(self.cena, nome)
@@ -1057,12 +1051,12 @@ class Casca:
         self.janela.viewport.update()
 
     def _mostrar_cotas_da_aba(self):
-        """Cada vista mostra só as cotas automáticas dela."""
+        """Cada vista mostra só as cotas automáticas e as anotações dela."""
         i = self.barra_vistas.currentIndex()
-        atual = cotagem.PREFIXO + self.barra_vistas.tabText(i) if i >= 0 else None
+        titulo = self.barra_vistas.tabText(i) if i >= 0 else None
         for camada in self.cena.layers:
-            if camada.name.startswith(cotagem.PREFIXO):
-                camada.visible = camada.name == atual
+            if camada.name.startswith(cotagem.PREFIXOS_DA_VISTA):
+                camada.visible = camada.name.split(" · ", 1)[1] == titulo
         self.cena.version += 1
 
     def orcamento(self):
@@ -1268,7 +1262,10 @@ class Casca:
 
         if editando:                       # no começo: no fim da linha ficava fora da tela
             botao("Aplicar", self.aplicar)
-            self._campos_de_cota(h)
+            if tipo == "anotacao":
+                self.campos_cota = {}
+            else:
+                self._campos_de_cota(h)
         if tipo in BARRA:
             self._barra_estrutural(h, tipo, valores, editando)
         if tipo in ("telhado", "moldura", "guarda", "cortina", "membrana", "morph", "massa", "subregiao", "divisa", "ambiente") and not editando:
@@ -1280,7 +1277,7 @@ class Casca:
                                QTimer.singleShot(0, lambda: self.ferramenta(tipo))))
             h.addWidget(QLabel("Método:"))
             h.addWidget(metodo)
-        for chave, padrao in (list(E.TIPOS[tipo][3].items())[:NA_CAIXA_DE.get(tipo, NA_CAIXA)] if tipo and tipo not in BARRA else ()):
+        for chave, padrao in ([(k, v) for k, v in campos_de(tipo, valores).items() if k in E.TIPOS[tipo][3]][:NA_CAIXA_DE.get(tipo, NA_CAIXA)] if tipo and tipo not in BARRA else ()):
             if chave == "fechada" and not editando:
                 continue
             w, ler, sinal = novo_campo(chave, padrao, valores.get(chave, padrao))

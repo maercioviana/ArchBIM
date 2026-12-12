@@ -60,6 +60,9 @@ ROTULOS = {
     "banzo_altura": "Banzo: altura (no plano)", "montante_largura": "Montante: largura", "montante_altura": "Montante: altura",
     "diagonal_largura": "Diagonal: largura", "diagonal_altura": "Diagonal: altura",
     "removidos_texto": "Barras removidas (números; ver Editar treliça)", "nos_texto": "Nós deslocados (nó: ds, dz; ...)",
+ "texto": "Texto ( | quebra a linha; vazio = automático)", "altura_texto": "Altura do texto (mm na prancha)",
+    "moldura_texto": "Moldura do texto", "ponta": "Ponta da chamada", "espessura_linha": "Espessura da linha (mm)",
+    "tipo_linha": "Tipo de linha", "hachura": "Hachura", "medida": "Espessura da manta",
  "modelo_luminaria": "Modelo da luminária", "haste": "Comprimento do fio ou haste", "no_forro": "Fixar no forro",
     "potencia": "Potência (W)", "fluxo": "Fluxo luminoso (lm)", "temperatura_cor": "Temperatura de cor (K)",
     "facho": "Abertura do facho °", "ligada": "Ligada", "circuito": "Circuito",
@@ -138,9 +141,11 @@ def parametros_de(tipo):
     return {**E.TIPOS[tipo][3], **E.COMUNS}
 
 
-def campos_de(tipo):
+def campos_de(tipo, valores=None):
     """Os parâmetros que cabem num campo; listas e dicionários (barras da treliça) têm editor próprio."""
-    return {k: v for k, v in parametros_de(tipo).items() if not isinstance(v, (list, dict))}
+    usa = E.N.AD.campos(valores["especie"]) if tipo == "anotacao" and valores and "especie" in valores else None
+    return {k: v for k, v in parametros_de(tipo).items() if not isinstance(v, (list, dict))
+            and (usa is None or k in usa or k in E.COMUNS)}
 
 
 def extras_de(d):
@@ -168,7 +173,7 @@ class DialogoParametros(QDialog):
         self.leitores, self.iniciais, self.widgets = {}, {}, {}
         pagina = QWidget()
         form = QFormLayout(pagina)
-        lista = [(k, v, valores.get(k, v)) for k, v in campos_de(tipo).items()]
+        lista = [(k, v, valores.get(k, v)) for k, v in campos_de(tipo, valores).items()]
         lista += [(k, False if isinstance(v, bool) else 0.0, v) for k, v in (extras or {}).items()]
         for chave, padrao, valor in lista:
             if chave == "fechada" and extras is None:

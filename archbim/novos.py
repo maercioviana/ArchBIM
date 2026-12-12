@@ -11,6 +11,7 @@ from core.triangulate import earcut
 
 from . import geometria as G
 from . import luminaria as LU
+from . import anotacao_desenho as AD
 from . import rampa as RP
 from . import trelica as TR
 
@@ -47,11 +48,12 @@ TIPOS["estacionamento"] = ("Linhas de estacionamento", "IfcAnnotation", (0.95, 0
 TIPOS["trelica"] = TR.TIPO
 TIPOS["rampa"] = RP.TIPO
 TIPOS["luminaria"] = LU.TIPO
+TIPOS["anotacao"] = AD.TIPO
 # zona/room: o volume do recinto, com número, nome e acabamentos para as listas
 TIPOS["ambiente"] = ("Ambiente", "IfcSpace", (0.55, 0.80, 0.55), {
     "nome": "Ambiente", "numero": "", "altura": None, "piso": "", "acab_parede": "", "forro": "", "elevacao": 0.0,
     "area_m2": 0.0, "perimetro_m": 0.0})
-ESCOLHAS = {"curvatura": ("plana", "abóbada", "cúpula"), "modo": ("sólido", "superfície"), **TR.ESCOLHAS, **RP.ESCOLHAS, **LU.ESCOLHAS}
+ESCOLHAS = {"curvatura": ("plana", "abóbada", "cúpula"), "modo": ("sólido", "superfície"), **TR.ESCOLHAS, **RP.ESCOLHAS, **LU.ESCOLHAS, **AD.ESCOLHAS}
 #: cor de cada camada do terreno, pela primeira palavra do nome
 CORES_CAMADA = {"asfalto": (0.22, 0.22, 0.24, 1.0), "concreto": (0.68, 0.68, 0.66, 1.0),
                 "água": (0.30, 0.52, 0.72, 1.0), "solo": (0.36, 0.26, 0.17, 1.0), "terra": (0.36, 0.26, 0.17, 1.0), "aterro": (0.62, 0.50, 0.34, 1.0),

@@ -1142,6 +1142,8 @@ class RenderMixin:
             self._hover_edges_vao.release()
         self._set_section_clip(False)
         self._draw_section_cut_edges()   # ON the planes — each by the others
+        from archbim.anotacao_vista import desenhar    # ArchBIM: anotações por cima do corte
+        desenhar(self)
 
     def _draw_scaffold(self, mvp, w, h) -> None:
         """The axes, the guides and the dashed box of the group being
@@ -3724,11 +3726,14 @@ class RenderMixin:
         line drawing by layer."""
         import numpy as np
         from core.layers import DEFAULT_LAYER, layer_of
+        from archbim.anotacao_vista import nao_e_material
         scene = self.scene
         idx = self._pick_flat(self._pick_index(near="all"))
         ttags = htags = stags = None
         if getattr(idx, "tri_v0", None) is not None and len(idx.tri_v0):
-            keep = idx.ent_vis[idx.tri_ent]
+            from archbim.anotacao_vista import material    # ArchBIM: ambiente não esconde nada
+            solido = material(idx)
+            keep = (idx.ent_vis if solido is None else idx.ent_vis & solido)[idx.tri_ent]
             v0 = idx.tri_v0[keep]
             tris = np.stack([v0, v0 + idx.tri_e1[keep],
                              v0 + idx.tri_e2[keep]], axis=1)
@@ -3747,6 +3752,7 @@ class RenderMixin:
         if getattr(idx, "gedge_a", None) is not None and len(idx.gedge_a):
             gvis = np.array([scene.entity_visible(g)
                              and not getattr(g, "billboard", False)
+                             and not nao_e_material(g)
                              for g in idx.gedge_groups], dtype=bool)
             m = (gvis[idx.gedge_gi] if len(gvis)
                  else np.zeros(len(idx.gedge_a), dtype=bool))
@@ -3813,7 +3819,7 @@ class RenderMixin:
             n_parts.append(np.asarray(ln, dtype=np.float64))
             stag_parts.append(np.asarray(lst, dtype=object))
         for g in self._placements():
-            if (getattr(g, "billboard", False)
+            if (getattr(g, "billboard", False) or nao_e_material(g)
                     or not scene.entity_visible(g)):
                 continue
             ch = self._group_chunk(g)
@@ -3911,8 +3917,9 @@ class RenderMixin:
         # maps, term by term, so the arrays are the ones a bake makes.
         batches: dict = {}
         inst_cache = getattr(self, "_inst_chunks", None) or {}
+        from archbim.anotacao_vista import nao_e_material
         for g in self._placements():
-            if (getattr(g, "billboard", False)
+            if (getattr(g, "billboard", False) or nao_e_material(g)
                     or not scene.entity_visible(g)):
                 continue
             xf = getattr(g, "xform", None)

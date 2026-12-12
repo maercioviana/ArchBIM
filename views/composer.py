@@ -584,6 +584,13 @@ def _paint_annots_mm(painter: QPainter, frame: MarcoVista, annots) -> None:
             for q in pts:
                 painter.drawEllipse(q, 0.45, 0.45)
             painter.setBrush(Qt.NoBrush)
+        elif a[0] == "area":                  # ArchBIM: letra, traço ou fundo de uma anotação
+            from PySide6.QtGui import QPainterPath, QPolygonF
+            caminho = QPainterPath()          # contorno e furos: par-ímpar
+            for anel in a[1]:
+                caminho.addPolygon(QPolygonF([QPointF(x, y) for x, y in anel]))
+                caminho.closeSubpath()
+            painter.fillPath(caminho, QColor.fromRgbF(*a[2]))
         elif a[0] == "line":
             painter.setPen(QPen(ink, 0.25))
             painter.drawLine(QPointF(a[1], a[2]), QPointF(a[3], a[4]))
@@ -11748,6 +11755,10 @@ class ComposerWindow(QMainWindow):
                 out.extend(self._chainage_marks(frame, scene, pt, drape))
             if getattr(frame, "section_marks", False):
                 out.extend(self._section_marks(frame, scene, pt, fwd))
+            # ArchBIM: as anotações da vista, sempre, em vetor (letra nítida no PDF)
+            from archbim.anotacao_vista import aneis
+            out.extend(("area", [[pt(p) for p in anel] for anel in forma], cor)
+                       for forma, cor in aneis(scene))
             out.extend(self._extension_marks(frame, scene, pt))
             if not getattr(frame, "annotations", False):
                 return out
