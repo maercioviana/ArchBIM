@@ -40,7 +40,7 @@ Para rodar pelo código-fonte, com Python 3.13:
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-delivery.txt
 .venv\Scripts\python.exe main.py
 ```
 
