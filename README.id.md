@@ -1,6 +1,6 @@
 # IngeTrazo
 
-Bahasa Indonesia · [English](README.md) · [Español](README.md#en-español)
+Bahasa Indonesia · [English](README.ingetrazo.md) · [Español](README.ingetrazo.md#en-español)
 
 *Dibaca **in-he-TRA-so**, dari bahasa Spanyol inge(niería), yang berarti
 teknik, dan trazo, yang berarti goresan gambar: goresan seorang insinyur.*
@@ -202,7 +202,7 @@ Panduan penggunaan: [Layer](docs/layers.id.md) serta
 
 ## Rencana pengembangan
 
-[README utama](README.md#planned) mencatat rencana berupa garis kontur dari
+[README utama](README.ingetrazo.md#planned) mencatat rencana berupa garis kontur dari
 medan, sumbu acuan, label ruang, legenda bernomor pada lembar, DWG/DXF
 bersama [IngeCAD](https://ingecad.org), impor IFC, antarmuka pengelola
 ekstensi, dan distribusi melalui Flathub. Sebagian fitur dalam daftar
@@ -326,5 +326,5 @@ IngeTrazo adalah proyek independen yang ditulis dari awal dan tidak
 berafiliasi dengan produsen perangkat lunak lain. Format berkas yang
 dibacanya tetap menjadi milik pemilik masing-masing.
 
-Dokumen ini menerjemahkan [README utama](README.md). Untuk informasi sumber
+Dokumen ini menerjemahkan [README utama](README.ingetrazo.md). Untuk informasi sumber
 dan perubahan terbaru, rujuk dokumen tersebut.
