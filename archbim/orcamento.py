@@ -88,18 +88,13 @@ def servicos(cena, perda=10.0):
                                            "un": SERVICOS[nome][1], "qtd": 0.0})
             item["qtd"] += qtd
 
-    vaos = {}
-    for _g, d in todos:
-        if d["tipo"] in ("porta", "janela"):
-            vaos[d.get("parede")] = vaos.get(d.get("parede"), 0.0) + d["largura"] * d["altura"]
     concreto = {}
     faixas = []
     for g, d in todos:
         tipo = d["tipo"]
         if tipo == "parede":
             esp = d["espessura"]
-            bruta = DOC.volume_do_grupo(g) / esp                      # já descontado o corte do telhado e dos oitões
-            area = max(bruta - vaos.get(d["id"], 0.0), 0.0)
+            area = DOC.volume_do_grupo(g) / esp                       # já sem os vãos e o corte do telhado e dos oitões
             juntar("Alvenaria de blocos cerâmicos", area, f"(parede de {esp * 100:.0f} cm)")
             juntar("Chapisco", 2 * area)
             juntar("Reboco / massa única", 2 * area)

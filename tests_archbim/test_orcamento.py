@@ -6,6 +6,7 @@ from xml.etree import ElementTree as ET
 import pytest
 from PySide6.QtGui import QVector3D as V
 
+from archbim import documentacao as DOC
 from archbim import elementos as E
 from archbim import orcamento as O
 from core.history import History
@@ -36,6 +37,25 @@ def test_quantidades(casa):
     assert any(k.startswith("Telhamento") for k in itens) and not any("()" in k for k in itens)
     nomes = [n for n, _u, _q in O.insumos(casa, list(itens.values()))]
     assert "Aço CA-50" in nomes and any(n.startswith("Telha ") for n in nomes)
+
+
+@pytest.mark.parametrize("pontos, fechada, vaos", [
+    ([[0, 0], [6, 0]], False, [("porta", 2, 0)]),
+    ([[0, 0], [6, 0]], False, [("janela", 2, 0)]),
+    ([[50, 90], [56, 90]], False, [("janela", 52, 90)]),                        # longe da origem
+    ([[0, 0], [6, 0], [6, 4], [0, 4]], True, [("porta", 1, 0), ("janela", 4, 0), ("janela", 6, 2), ("janela", 3, 4)]),
+])
+def test_alvenaria_desconta_cada_vao_uma_vez(pontos, fechada, vaos):
+    s = Scene()
+    h = History(s)
+    parede = E.criar(s, h, "parede", pontos=pontos, fechada=fechada, altura=2.8)
+    bruta = DOC.volume_do_grupo(parede) / 0.15
+    for tipo, x, y in vaos:
+        E.inserir_vao(s, h, tipo, next(g for g, d in E.todos(s) if d["tipo"] == "parede"), V(x, y, 0))
+    liquida = bruta - sum(d["largura"] * d["altura"] for _g, d in E.todos(s) if d["tipo"] != "parede")
+    itens = {i["base"]: i["qtd"] for i in O.servicos(s)}
+    assert itens["Alvenaria de blocos cerâmicos"] == pytest.approx(liquida, rel=1e-3)
+    assert itens["Chapisco"] == pytest.approx(2 * liquida, rel=1e-3)
 
 
 def test_precos_csv_e_xlsx(tmp_path):

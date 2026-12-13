@@ -39,10 +39,9 @@ def _pavimento_de(cena, z):
 
 
 def volume_do_grupo(g) -> float:
-    m = g.xform if g.xform is not None else QMatrix4x4()
-    # os furos têm sentido contrário ao contorno: entram na soma e se descontam sozinhos
-    return abs(_volume([[(p.x(), p.y(), p.z()) for p in (m.map(v) for v in laco)]
-                        for f in g.mesh.faces for laco in (f.vertices, *f.holes)]))
+    # por triângulos: o furo pode vir em qualquer sentido, e a soma dos contornos o contava ao contrário
+    volume = _volume([[(p.x(), p.y(), p.z()) for p in t] for f in g.mesh.faces for t in f.triangulate()])
+    return abs(volume * (g.xform.determinant() if g.xform is not None else 1.0))
 
 
 def _comprimento(d):
