@@ -32,11 +32,11 @@ Arquivos do Revit e do ArchiCAD (.rvt, .rfa, .pln, .gsm) são fechados. Exporte 
 
 ## Instalar
 
-O instalador para Windows ainda não foi publicado. Quando sair, estará na página de [versões](../../releases) e não vai exigir Python.
+Baixe o instalador na página de [versões](../../releases/latest) e execute. Não é preciso ter Python. O manual em PDF está na mesma página.
 
-Ele não tem assinatura digital, então o Windows pode mostrar um aviso. Confira se o arquivo veio desta página antes de escolher "Mais informações" e "Executar assim mesmo".
+O instalador não tem assinatura digital, então o Windows pode mostrar um aviso. Confira se o arquivo veio desta página antes de escolher "Mais informações" e "Executar assim mesmo".
 
-Por enquanto, rode pelo código-fonte, com Python 3.13 e Git:
+Para rodar pelo código-fonte, com Python 3.13 e Git:
 
 ```powershell
 python -m venv .venv
