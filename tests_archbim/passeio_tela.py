@@ -112,12 +112,51 @@ passo = float(((andar.pos - p0) ** 2).sum() ** 0.5)
 print("andou (m):", round(passo, 2))
 assert passo > 0.5, "não andou"
 foto("3_andou")
+
+# a porta do ArchBIM: fechada ela barra, F abre, ele atravessa, e ao sair tudo volta como estava
+porta = next(g for g, d in E.todos(cena) if d["tipo"] == "porta")
+
+
+def ate_a_porta():
+    """Na frente da porta, do lado de fora, olhando para ela (a câmera vai atrás)."""
+    andar.pos[:] = (4.0, -0.9, 0.0)
+    andar.draw_z = 0.0
+    andar.vz = 0.0
+    andar.cam_yaw = andar.heading = 1.5707963
+    esperar(500)
+
+
+def tecla(k, ms):
+    QTest.keyPress(vp, k)
+    esperar(ms)
+    QTest.keyRelease(vp, k)
+    esperar(150)
+
+
+malha, ext0 = porta.mesh, porta.ext
+ate_a_porta()
+tecla(Qt.Key_W, 1800)
+print("porta fechada, parou em y =", round(float(andar.pos[1]), 2))
+assert andar.pos[1] < 0.1, "atravessou a porta fechada"
+ate_a_porta()
+tecla(Qt.Key_F, 100)
+assert E.dados(porta)["graus"] == 90, "F não abriu a porta"
+foto("3b_porta_aberta")
+tecla(Qt.Key_W, 1800)
+print("porta aberta, chegou a y =", round(float(andar.pos[1]), 2))
+assert andar.pos[1] > 0.6, "não passou pela porta aberta"
+foto("3c_dentro")
+ate_a_porta()
+tecla(Qt.Key_F, 100)
+assert E.dados(porta)["graus"] == 0, "F não fechou a porta"
+tecla(Qt.Key_F, 100)                              # sai com ela aberta: tem de voltar fechada
 botao("Passeio", "Sentar / levantar").trigger()
 esperar(800)
 assert andar.seated
 botao("Passeio", "Sair do passeio").trigger()
 esperar()
 assert not ext.playing and cena.content_version == antes, "o passeio mudou o projeto"
+assert porta.mesh is malha and porta.ext is ext0, "a porta não voltou como estava"
 botao("Passeio", "Percorrer o modelo").trigger()
 esperar(600)
 assert ext.playing

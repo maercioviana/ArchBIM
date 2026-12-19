@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Abas «Passeio» e «Modelagem 3D»: comandos da base 0.6.6 que entram sem mexer nos elementos BIM."""
+import math
+
 import pytest
 from PySide6.QtWidgets import QMenu
 
@@ -101,3 +103,37 @@ def test_cortar_abertura_segue_a_selecao(janela):
     c.cena.selection = set()
     barra.refresh()
     assert not barra.cut.isEnabled() and not opcoes.isEnabled()
+
+
+def test_porta_do_archbim_no_passeio(janela):
+    """F e o clique abrem; modelo sem folha fica de fora; ao sair, tudo volta e o projeto não conta mudança."""
+    import sys
+    from PySide6.QtGui import QVector3D as V
+    from archbim import aba_passeio as AP, elementos as E
+    w, c = janela
+    parede = E.criar(c.cena, c.historia, "parede", pontos=[[0, 0], [9, 0]], altura=2.8)
+    porta = E.inserir_vao(c.cena, c.historia, "porta", parede, V(2, 0, 0))
+    parede = next(g for g, d in E.todos(c.cena) if d["tipo"] == "parede")
+    livre = E.inserir_vao(c.cena, c.historia, "porta", parede, V(5, 0, 0), abertura="vão livre")
+    correr = E.inserir_vao(c.cena, c.historia, "janela", parede, V(7.5, 0, 0))
+    assert [AP._abre(g) for g in (porta, livre, correr, parede)] == [True, False, True, False]
+    Walk = sys.modules["ingetrazo_plugin_walkthrough.walker"].Walk
+    AP._ligar(c, c.menus[AP.NAVEGACAO + "Percorrer o modelo"])
+    import gc
+    andar = next(o for o in gc.get_objects() if isinstance(o, Walk) and o.playing)
+    try:
+        antes, malha, ext = c.cena.content_version, porta.mesh, porta.ext
+        andar.pos[:], andar.heading = (2.0, -0.9, 0.0), math.pi / 2
+        assert andar._door_ahead() == [porta]
+        andar.heading = -math.pi / 2                 # de costas não abre
+        assert andar._door_ahead() is None
+        andar.heading = math.pi / 2
+        andar.open_door()
+        assert E.dados(porta)["graus"] == 90 and porta.mesh is not malha
+        andar.open_door()
+        assert E.dados(porta)["graus"] == 0
+        andar.open_door()
+        assert c.cena.content_version == antes
+    finally:
+        c.menus[AP.SAIR].trigger()
+    assert porta.mesh is malha and porta.ext is ext and c.cena.content_version == antes
