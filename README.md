@@ -4,7 +4,7 @@ Programa livre de modelagem BIM e 3D para arquitetura e construção civil, em p
 
 No ArchBIM você desenha a edificação com elementos paramétricos (paredes, lajes, telhados, escadas) e tira do mesmo modelo as plantas, os cortes, as pranchas, o quantitativo, o orçamento e o cronograma da obra.
 
-Versão atual: 0.34.0. O programa está em desenvolvimento; leia os [limites conhecidos](#limites-conhecidos) antes de usar em projeto real.
+Versão atual: 0.35.0. O programa está em desenvolvimento; leia os [limites conhecidos](#limites-conhecidos) antes de usar em projeto real.
 
 ![Estudo de massa sobre terreno com curvas de nível no ArchBIM](docs/archbim/massa-e-terreno.png)
 

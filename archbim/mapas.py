@@ -10,6 +10,8 @@ from core.composition import PAPER_SIZES_MM, Composicion, MarcoVista
 from core.history import AddSceneCommand, DeleteScenesCommand, UpdateSceneCommand
 from core.saved_views import RenameSceneCommand, SavedView
 
+from . import aba_passeio
+
 ESCALAS = ("20", "25", "50", "75", "100", "125", "200", "500")
 
 
@@ -118,6 +120,7 @@ class Mapas:
         vista = next((v for v in self.cena.saved_views if v.name == nome), None)
         if vista is None:
             return
+        aba_passeio.sair(self.casca)
         vp = self.casca.janela.viewport
         vista.apply_state(self.cena)
         vp.set_projection("perspective" if vista.perspective else "parallel")

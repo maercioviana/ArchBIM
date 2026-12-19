@@ -55,6 +55,7 @@ from . import aba_integracao
 from . import aba_massa
 from . import aba_anotar
 from . import aba_telhados
+from . import aba_modelagem, aba_passeio
 from . import anotacao as AN
 from . import reforma
 from . import vista as VT
@@ -922,7 +923,9 @@ class Casca:
         for aba, grupos in (("Telhados", aba_telhados.grupos(self)),
                             ("Massa e terreno", aba_massa.grupos(self)),
                             ("Documentação", aba_anotar.grupos(self)),
-                            ("Integração", aba_integracao.grupos(self))):
+                            ("Integração", aba_integracao.grupos(self)),
+                            ("Modelagem 3D", aba_modelagem.grupos(self)),
+                            ("Passeio", aba_passeio.grupos(self))):
             menu = self.menus_proprios[aba] = QMenu(aba, self.janela)
             montadas.append((aba, self._montar_aba(menu, grupos)))
         self.menu_documentacao = self.menus_proprios["Documentação"]
@@ -1634,6 +1637,7 @@ class Casca:
 
     def menu_do_botao_direito(self, menu):
         """Abrir, fechar e espelhar as portas e janelas selecionadas, no alto do menu."""
+        aba_modelagem.sem_dobradica(self, menu)
         todos = [(g, d) for g in self.cena.selection for d in (E.dados(g),) if d and d["tipo"] in E.VAOS]
         if not todos:
             return
@@ -2674,6 +2678,7 @@ class Casca:
                 return False
             self.abrir_elevacao(qual)
         elif que == "camera":
+            aba_passeio.sair(self)
             self._sem_corte()
             self.menus[f"Câmera/Visualizações Padrão/{qual}"].trigger()
             self._aba(que, qual, qual)
@@ -2876,6 +2881,7 @@ class Casca:
 
     def _suspender_3d(self, suspender):
         """Planta, elevações e cortes mostram o desenho sem os cortes 3D."""
+        aba_passeio.sair(self)
         self.cena.archbim_cortes_suspensos = suspender
         self.cena.bump_sections()
         self.janela.viewport.update()
