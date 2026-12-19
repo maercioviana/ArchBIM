@@ -4,7 +4,7 @@ Programa livre de modelagem BIM e 3D para arquitetura e construção civil, em p
 
 No ArchBIM você desenha a edificação com elementos paramétricos (paredes, lajes, telhados, escadas) e tira do mesmo modelo as plantas, os cortes, as pranchas, o quantitativo, o orçamento e o cronograma da obra.
 
-Versão atual: 0.33.1. O programa está em desenvolvimento; leia os [limites conhecidos](#limites-conhecidos) antes de usar em projeto real.
+Versão atual: 0.34.0. O programa está em desenvolvimento; leia os [limites conhecidos](#limites-conhecidos) antes de usar em projeto real.
 
 ![Estudo de massa sobre terreno com curvas de nível no ArchBIM](docs/archbim/massa-e-terreno.png)
 
@@ -53,7 +53,7 @@ python -m venv .venv
 
 ## Origem e licença
 
-O ArchBIM é uma versão modificada do [IngeTrazo](https://github.com/ingelibre/ingetrazo) 0.6.4.2, © 2026 Marco Sumari Tellez e colaboradores (veja [AUTHORS](AUTHORS)). O código próprio do ArchBIM fica na pasta [`archbim`](archbim). O README original está em [README.ingetrazo.md](README.ingetrazo.md).
+O ArchBIM é uma versão modificada do [IngeTrazo](https://github.com/ingelibre/ingetrazo) 0.6.6, © 2026 Marco Sumari Tellez e colaboradores (veja [AUTHORS](AUTHORS)). O código próprio do ArchBIM fica na pasta [`archbim`](archbim). O README original está em [README.ingetrazo.md](README.ingetrazo.md).
 
 Licença [GPL-3.0-or-later](LICENSE), sem qualquer garantia. Você pode usar, estudar, modificar e redistribuir o programa nos termos dessa licença.
 

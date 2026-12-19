@@ -13,6 +13,7 @@ datas = [
     ('resources/shaders/*.frag', 'resources/shaders'),
     ('resources/shaders/*.geom', 'resources/shaders'),
     ('resources/blender/*.py', 'resources/blender'),
+    ('resources/preview/*.npz', 'resources/preview'),
     ('resources/icons/*.png', 'resources/icons'),
     ('resources/icons/*.ico', 'resources/icons'),
     ('resources/icons/mimetypes/*.ico', 'resources/icons/mimetypes'),
@@ -35,6 +36,10 @@ datas = [
     ('vendor/libredwg/bin/*', 'vendor/libredwg/bin'),
     ('vendor/libredwg/SOURCES.md', 'vendor/libredwg'),
 ]
+# Extensões em pasta que vêm com a base (Render Studio): lidas por caminho, vão inteiras.
+for pasta in sorted((ROOT / 'plugins').iterdir()):
+    if (pasta / '__init__.py').is_file():
+        datas.append((f'plugins/{pasta.name}', f'plugins/{pasta.name}'))
 for opcional in ('resources/styles', 'resources/fonts'):
     if (ROOT / opcional).is_dir():
         datas.append((opcional, opcional))

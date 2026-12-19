@@ -414,7 +414,7 @@ class Casca:
         secao("Documentação")
         botao("cota", "Cota", "cota", "Ferramentas/Dimensão")
         botao("texto", "Texto", "texto", "Ferramentas/Texto")
-        botao("corte", "Corte", "corte", "Ferramentas/Plano de Seção")
+        botao("corte", "Corte", "corte", "Ferramentas/Seções/Plano de Seção")
         botao("medir", "Medir", "medir", "Ferramentas/Fita Métrica")
         botao("corte3d", "Corte 3D", "corte", self.cortes_3d)
         v.addStretch(1)

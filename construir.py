@@ -16,6 +16,7 @@ RAIZ = Path(__file__).resolve().parent
 sys.path.insert(0, str(RAIZ))
 sys.dont_write_bytecode = True
 from archbim import __version__ as VERSAO  # noqa: E402
+from core.version import __version__ as BASE  # noqa: E402
 
 OBRA, SAIDA = RAIZ.parent / "_obra", RAIZ.parent / "instalador"
 PACOTE = OBRA / "dist" / "ArchBIM"
@@ -47,7 +48,7 @@ def licencas_e_fontes():
     shutil.copyfile(RAIZ / "AUTHORS", destino / "AUTORES-IngeTrazo.txt")
     shutil.copyfile(RAIZ / "vendor" / "libredwg" / "SOURCES.md", destino / "LibreDWG.md")
     linhas = [f"ArchBIM {VERSAO}: GPL-3.0-or-later (ver GPL-3.0.txt). Sem qualquer garantia.",
-              "Baseado no IngeTrazo 0.6.4.2, (c) 2026 Marco Sumari Tellez e colaboradores.",
+              f"Baseado no IngeTrazo {BASE}, (c) 2026 Marco Sumari Tellez e colaboradores.",
               "https://github.com/ingelibre/ingetrazo",
               "O código-fonte está em codigo-fonte.zip, nesta instalação.", "",
               "Bibliotecas incluídas (versão, licença declarada, página do projeto):"]
