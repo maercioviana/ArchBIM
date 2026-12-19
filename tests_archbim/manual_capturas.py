@@ -156,7 +156,7 @@ def parede(i):
 
 
 def conferir_vaos():
-    """A foto não pode sair com parede maciça atrás da porta (parede refeita com ambiente no projeto perde o vão)."""
+    """A foto não pode sair com parede maciça atrás da porta, como até a 0.35.0."""
     n = [len(g.mesh.faces) for g, d in E.todos(cena) if d["tipo"] == "parede"]
     assert min(n) > 6 and max(n) > 16, f"parede sem o vão: {n}"
 
@@ -169,13 +169,12 @@ E.criar(cena, vp.history, "parede", pontos=[[5, 0], [5, 7]], altura=2.8)
 E.inserir_vao(cena, vp.history, "porta", parede(-1), V(5, 3.5, 0), largura=0.8)
 E.criar(cena, vp.history, "laje", pontos=[[0, 0], [10, 0], [10, 7], [0, 7]])
 E.criar(cena, vp.history, "pilar", ponto=[5, 3.5])
-# shortcut: telhado antes dos ambientes, senão as paredes perdem os vãos; a ordem é livre quando openings ignorar ambiente
-E.criar(cena, vp.history, "telhado", pontos=[[-0.4, -0.4], [10.4, 7.4]])
 E.criar_ambiente_em(cena, vp.history, (2.5, 3.5), nome="Sala")
 E.criar_ambiente_em(cena, vp.history, (7.5, 3.5), nome="Quarto")
 E.criar(cena, vp.history, "trelica", pontos=[[0, 12], [10, 12]], sistema="Warren", forma="duas águas", altura=1.8, paineis=8)
 E.criar(cena, vp.history, "estacionamento", pontos=[[0, -6], [12, -6]], quantidade=4)
 E.criar(cena, vp.history, "escada", pontos=[[13, 1], [13, 5]])
+E.criar(cena, vp.history, "telhado", pontos=[[-0.4, -0.4], [10.4, 7.4]])
 conferir_vaos()
 from archbim import ambiente as AM
 prefs = AM.ler(cena)
@@ -268,8 +267,6 @@ for g, _d in E.todos(cena):
 
 c.tres_d()
 paredes = [g for g, d in E.todos(cena) if d["tipo"] == "parede"]
-for g, d in E.todos(cena):                  # o mesmo cuidado: parede refeita com ambiente à vista perde o vão
-    g.hidden = d["tipo"] == "ambiente"
 c.levantar_paredes(paredes, 1.8)
 conferir_vaos()
 cena.selection.clear()

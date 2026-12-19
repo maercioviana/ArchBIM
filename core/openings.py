@@ -558,8 +558,8 @@ def footprint(group, depth: Optional[float] = None) -> Optional[list]:
     if not ok:
         return None
     # ArchBIM: porta e janela furam largura x altura; guarnição, folha aberta e peitoril não contam.
-    d = (getattr(group, "ext", None) or {}).get("archbim")
-    if isinstance(d, dict) and d.get("tipo") in ("porta", "janela"):
+    if _bim_opening(group):
+        d = group.ext["archbim"]
         w, h = d["largura"], d["altura"]
         return [frame.map(QVector3D(x, y, 0.0)) for x, y in ((0, 0), (w, 0), (w, h), (0, h))]
     if (_entry(group).get("outline") == LINES and depth is None
@@ -1482,14 +1482,25 @@ class _Host:
         return [round(x, 7) for x in self.frame.data()]
 
 
-def _can_host(group) -> bool:
+def _can_host(group, cutter=None) -> bool:
     """A container whose own faces may take a hole: not a window or a door
     itself, not a face-me cutout, not hidden or locked, not 3D text."""
+    # ArchBIM: ambiente não é matéria; e porta ou janela BIM fura parede, não a massa ou a laje encostada nela.
+    d = (getattr(group, "ext", None) or {}).get("archbim")
+    tipo = d.get("tipo") if isinstance(d, dict) else None
+    if tipo == "ambiente" or (tipo not in (None, "parede") and _bim_opening(cutter)):
+        return False
     return not (wants_opening(group) or getattr(group, "billboard", False)
                 or getattr(group, "hidden", False)
                 or getattr(group, "locked", False)
                 or getattr(group, "text3d", None) is not None
                 or not group.mesh.faces)
+
+
+def _bim_opening(group) -> bool:
+    """ArchBIM: ``group`` é uma porta ou janela paramétrica."""
+    d = (getattr(group, "ext", None) or {}).get("archbim")
+    return isinstance(d, dict) and d.get("tipo") in ("porta", "janela")
 
 
 def _bbox(mesh):
@@ -1596,7 +1607,7 @@ def _host_for(scene, group, a):
     if prism is not None:
         return loose, prism
     for g, m, depth in _placements(scene, skip=group):
-        if not _can_host(g):
+        if not _can_host(g, group):
             continue
         host = _Host(scene, g, m, depth)
         pts = host.mesh_points(a)
@@ -2011,7 +2022,7 @@ def _next_host(scene, group, world_a, used, limit, blind=None):
     if id(loose.mesh) not in used:
         candidates.append(loose)
     for g, m, depth in _placements(scene, skip=group):
-        if _can_host(g) and id(g.mesh) not in used:
+        if _can_host(g, group) and id(g.mesh) not in used:
             candidates.append(_Host(scene, g, m, depth))
     for host in candidates:
         pts = host.mesh_points(world_a)
