@@ -1600,6 +1600,8 @@ class Casca:
             mudancas.update(atual)
         pedidos = {q: w.value() for q, (w, inicial) in self.campos_cota.items() if abs(w.value() - inicial) > 5e-4}
         ref = self.ref_cota
+        if self.tipo_info == "parede" and not (mudancas or pedidos):
+            mudancas = lambda _g: {}                      # sem mudança, refaz a parede e os vãos dela
         self._editar_selecionados(mudancas)
         for qual, valor in pedidos.items():               # a base antes do topo
             self._editar_selecionados(lambda g, q=qual, v=valor: cotas.mudanca(

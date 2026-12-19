@@ -63,7 +63,34 @@ def test_massa_encostada_nao_toma_o_vao(janela):
     assert _faces(cena) == com_vaos
 
 
-def test_editar_recupera_a_parede_que_ja_perdeu_o_vao(janela, monkeypatch):
+def _aplicar(janela, parede):
+    """Seleciona a parede e clica em Aplicar, sem mexer em nenhum campo."""
+    from PySide6.QtWidgets import QApplication
+    w, c = janela
+    c.cena.selection.clear()
+    c.cena.selection.add(parede)
+    c.cena.version += 1
+    c.atualizar()
+    assert c.selecionados == [parede]
+    c.aplicar()
+    QApplication.processEvents()
+
+
+def test_aplicar_leva_as_portas_da_parede_movida(janela):
+    from PySide6.QtGui import QMatrix4x4
+    cena, h = _casa(janela[1])
+    com_vaos = _faces(cena)
+    parede = _paredes(cena)[1]
+    m = QMatrix4x4()
+    m.translate(1, 0, 0)
+    parede.xform = m * parede.xform
+    _aplicar(janela, parede)
+    porta = next(v for v in E.vaos_de(cena, _paredes(cena)[1]))
+    assert abs(porta.xform.column(3).x() - 6) < 0.2
+    assert _faces(cena) == com_vaos
+
+
+def test_aplicar_recupera_a_parede_que_ja_perdeu_o_vao(janela, monkeypatch):
     from core import openings
     cena, h = _casa(janela[1])
     com_vaos = _faces(cena)
@@ -74,5 +101,5 @@ def test_editar_recupera_a_parede_que_ja_perdeu_o_vao(janela, monkeypatch):
     assert _faces(cena) != com_vaos, "o cenário não reproduz mais o projeto estragado"
     monkeypatch.setattr(openings, "_can_host", certo)
     for i in (0, 1):
-        E.editar(cena, h, _paredes(cena)[i])
+        _aplicar(janela, _paredes(cena)[i])
     assert _faces(cena) == com_vaos
