@@ -106,7 +106,7 @@ assert dados("porta")[1]["graus"] == 0
 
 # botão direito sobre a folha: abre e fecha na hora, sem «Aplicar»
 from PySide6.QtCore import QPoint  # noqa: E402
-from PySide6.QtGui import QContextMenuEvent  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QMenu  # noqa: E402
 from views import main_window  # noqa: E402
 
@@ -133,7 +133,7 @@ def botao_direito(rotulo):
     for dx in (0.0, 0.15, -0.15, 0.3, -0.3):                   # até o clique pegar a porta
         px = vp._world_to_pixel(V(meio.x() + dx, meio.y(), meio.z()))
         ponto = QPoint(round(px[0]), round(px[1]))
-        vp.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, ponto, vp.mapToGlobal(ponto)))
+        QTest.mouseClick(vp, Qt.RightButton, Qt.NoModifier, ponto)   # a base abre o menu ao soltar o botão
         if rotulo in menus[-1]:
             break
         cena.selection.clear()
