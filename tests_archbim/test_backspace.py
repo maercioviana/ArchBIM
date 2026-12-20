@@ -132,3 +132,19 @@ def test_linha_da_base_e_corte(tela):
     assert len(vp.active_tool.pontos) == 1
     _voltar(vp)
     assert vp.active_tool.pontos == []
+
+
+@pytest.mark.parametrize("tipo", ["parede", "laje"])
+def test_cota_temporaria_em_todos_os_trechos(tela, tipo):
+    """A cota junto do cursor só aparecia no 1º trecho: depois do 2º ponto havia mais de um traço na prévia."""
+    w, c, vp = tela
+    c.ferramenta(tipo)
+    f = vp.active_tool
+    f.parametros["metodo"] = "poligonal"
+    _clicar(vp, (0, 30), (4, 30), (4, 33))
+    for x, y, esperado in ((1, 33, 3.0), (1, 37, 5.0)):
+        ctx = ToolContext(vp, V(x, y, 0), QPointF(0, 0), Qt.NoModifier, None)
+        f.on_hover(ctx)
+        texto, onde = f.value_label()
+        assert texto.replace(",", ".").startswith(f"{esperado:.2f}") and onde.y() >= 33 and onde.x() < 4
+    f.on_cancel(vp)

@@ -712,10 +712,17 @@ class FerramentaBIM(Tool):
         if self.tipo in PLANAS and not self.pontos and self.cursor is not None and self._cota_mostrada is not None:
             z = self._cota_mostrada
             return f"cota {z:+.2f} m".replace(".", ","), QVector3D(self.cursor[0], self.cursor[1], z)
-        trechos = self.rubber_band_lines()
-        if len(trechos) != 1:
+        if self.diagonal_span or self.metodo in _CLIQUES or self.metodo == "furo circular":
+            trechos = self.rubber_band_lines()          # retângulo e raio: só enquanto é um traço
+            if len(trechos) != 1:
+                return None
+            a, b = trechos[0]
+        elif not self.pontos or self.cursor is None:
             return None
-        a, b = trechos[0]
+        else:                                           # o trecho que segue o cursor, em todos os trechos
+            fim = self.cursor_z if self.cursor_z is not None else self._z(-1)
+            a = QVector3D(self.pontos[-1][0], self.pontos[-1][1], self._z(-1))
+            b = QVector3D(self.cursor[0], self.cursor[1], fim)
         from core.units import fmt_len
         return fmt_len((b - a).length()), (a + b) * 0.5
 
