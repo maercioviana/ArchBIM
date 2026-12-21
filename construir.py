@@ -36,7 +36,13 @@ def rodar(*args, cwd=RAIZ):
 
 
 def testes():
-    rodar(sys.executable, "-m", "pytest", "tests_archbim", "-q", "-p", "no:cacheprovider")
+    """Em três partes ao mesmo tempo: cada arquivo de teste usa a própria pasta de dados."""
+    arquivos = sorted(str(a.relative_to(RAIZ)) for a in (RAIZ / "tests_archbim").glob("test_*.py"))
+    partes = [subprocess.Popen([sys.executable, "-m", "pytest", *arquivos[i::3], "-q", "-p", "no:cacheprovider"], cwd=RAIZ,
+                               stdin=subprocess.DEVNULL, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1"))
+              for i in range(3)]
+    if any([p.wait() for p in partes]):
+        sys.exit("FALHOU: testes")
 
 
 def licencas_e_fontes():

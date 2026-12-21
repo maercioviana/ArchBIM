@@ -46,12 +46,13 @@ def test_telhado_e_edicao_com_ambientes_mantem_os_vaos(janela):
     inteiros = [len(g.mesh.faces) for g in ambientes]
     E.criar(cena, h, "telhado", pontos=[[-0.4, -0.4], [10.4, 7.4]])
     assert _faces(cena) == com_vaos
-    for i in (0, 1):
-        E.editar(cena, h, _paredes(cena)[i], altura=2.7)
+    E.editar(cena, h, _paredes(cena)[0], altura=2.7)
+    com_degrau = _faces(cena)                          # a interna, mais alta, mostra o degrau sobre a de fora
+    E.editar(cena, h, _paredes(cena)[1], altura=2.7)
     assert _faces(cena) == com_vaos
     assert [len(g.mesh.faces) for g in ambientes] == inteiros      # e o ambiente não ganha furo
     h.undo()
-    assert _faces(cena) == com_vaos
+    assert _faces(cena) == com_degrau
 
 
 def test_massa_encostada_nao_toma_o_vao(janela):
