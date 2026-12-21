@@ -39,7 +39,7 @@ TIPOS = {
     "parede": ("Parede", "IfcWall", (0.86, 0.84, 0.80), {
         "espessura": 0.15, "altura": None, "referencia": "eixo", "elevacao": 0.0, "fechada": False,
         "estrutura": "básica", "composicao": "alvenaria rebocada 15", "perfil": "com rodapé", "forma_topo": "reto",
-        "altura_pico": 4.0}),
+        "altura_pico": 4.0, "unir": True}),
     "porta": ("Porta", "IfcDoor", (0.55, 0.36, 0.20), {
         "largura": 0.80, "altura": 2.10, "peitoril": 0.0, "folhas": 1, "abertura": "de abrir", "sentido": "esquerda",
         "graus": 0.0, "batente": 0.04, "espessura_folha": 0.035, "guarnicao": 0.0, "bandeira": 0.0, "visor": False,
@@ -902,6 +902,11 @@ def _grupo(d, pecas, camada, matriz):
         for aresta in malha.edges:
             if sum(id(f) in triangulos for f in aresta.faces) > 1:
                 aresta.soft = True
+    if d["tipo"] == "parede":                               # a meia-esquadria do canto não é aresta: nada a mostrar
+        for aresta in malha.edges:
+            f, *outras = aresta.faces
+            aresta.hidden = len(outras) == 1 and f.attrs["color"] == outras[0].attrs["color"] \
+                and QVector3D.dotProduct(f.normal(), outras[0].normal()) > 0.9999
     if d["tipo"] == "malha":
         if d.get("curvas") or d.get("platos"):              # com curvas ou platôs o relevo se lê sem os triângulos
             for aresta in malha.edges:
@@ -1341,3 +1346,6 @@ def apagar(cena, historia, grupo):
     extras = vaos_de(cena, grupo) if d and d["tipo"] == "parede" else []
     refeitas = _molduras_refeitas(cena, fora=[*extras, grupo]) if d and d["tipo"] in (*VAOS, "parede") else []
     _executar(historia, CompoundCommand([DeleteGroupCommand(g) for g in [*extras, grupo]] + refeitas))
+
+
+from . import juntas  # noqa: E402,F401  (as paredes se unem depois de cada comando)

@@ -35,7 +35,7 @@ ROTULOS = {
     "posicao": "Centro a partir do início", "inverter_face": "Inverter a face", "camada": "Camada",
     "reforma": "Reforma", "estrutura": "Estrutura", "composicao": "Composição", "perfil": "Perfil",
     "forma_topo": "Topo", "altura_pico": "Altura do pico", "plano": "Plano de referência",
-    "unir": "Unir com outros telhados", "inclinacoes": "Inclinação por lado (ex.: 1=30; 3=45)", "empenas": "Lados em empena (planta irregular, ex.: 2,4)", "montagem": "Montagem", "telha": "Telha", "tesoura": "Tesoura", "telhas": "Telhas: desenho",
+    "unir": "Unir com os vizinhos", "inclinacoes": "Inclinação por lado (ex.: 1=30; 3=45)", "empenas": "Lados em empena (planta irregular, ex.: 2,4)", "montagem": "Montagem", "telha": "Telha", "tesoura": "Tesoura", "telhas": "Telhas: desenho",
     "telha_espessura": "Telha: espessura (0 = da telha)", "telha_largura": "Telha: largura útil (0 = da telha)",
     "galga": "Galga / espaç. das ripas (0 = da telha)", "ripas": "Ripas", "ripa_largura": "Ripa: largura",
     "ripa_altura": "Ripa: espessura", "caibros": "Caibros", "caibro_largura": "Caibro: largura",

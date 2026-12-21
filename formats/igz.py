@@ -433,6 +433,8 @@ def _face_attrs_json(f) -> dict:
         entry["opacity"] = float(opacity)
     if get("hidden"):
         entry["hidden"] = True          # Hide on a face
+    if get("junta"):
+        entry["junta"] = get("junta")   # ArchBIM: face encostada na parede vizinha
     # Material identity (core.materials): the registry name this face was
     # painted with. Written only when present; older readers ignore it.
     mat = get("mat")
@@ -2632,6 +2634,8 @@ def _face_attrs_from_json(raw) -> dict | None:
         attrs["opacity"] = float(raw["opacity"])
     if raw.get("hidden"):
         attrs["hidden"] = True
+    if raw.get("junta"):
+        attrs["junta"] = str(raw["junta"])
     if raw.get("mat"):
         attrs["mat"] = raw["mat"]
     back = raw.get("back")

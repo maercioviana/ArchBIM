@@ -297,6 +297,14 @@ def collect_geometry(scene, layers: bool = False, parts: list | None = None):
                                p_hl if layers else None,
                                p_sl if layers else None, planes))
 
+    # ArchBIM: a face onde duas paredes se unem não existe no desenho
+    from archbim.juntas import a_vista
+    unidas = a_vista(scene) if hasattr(scene, "groups") else set()
+
+    def na_folha(e):
+        return not scene.entity_hidden(e) and not (
+            unidas and (getattr(e, "attrs", None) or {}).get("junta") in unidas)
+
     eat_mesh(scene.loose_mesh, visible=scene.entity_visible)
     for g in scene.groups:
         if not scene.entity_visible(g) or getattr(g, "billboard", False):
@@ -325,7 +333,7 @@ def collect_geometry(scene, layers: bool = False, parts: list | None = None):
                               for _ in range(len(pg.mesh.faces))]
                     if len(owners) != len(mesh.faces):
                         owners = None
-                eat_mesh(mesh, visible=lambda e: not scene.entity_hidden(e),
+                eat_mesh(mesh, visible=na_folha,
                          owner=layer_of(g) if layers else DEFAULT_LAYER,
                          owners=owners)
                 continue
@@ -354,7 +362,7 @@ def collect_geometry(scene, layers: bool = False, parts: list | None = None):
                       for _ in range(len(pg.mesh.faces))]
             if len(owners) != len(mesh.faces):
                 owners = None     # never mis-tag on a miscount
-        eat_mesh(mesh, visible=lambda e: not scene.entity_hidden(e),
+        eat_mesh(mesh, visible=na_folha,
                  owner=layer_of(g) if layers else DEFAULT_LAYER, owners=owners)
     if layers:
         return tris, hard, soft, hard_l, soft_l, tri_l

@@ -359,6 +359,7 @@ class History:
         objs_before = self._objects_before_for(cmd, snapshot)
         from core import openings
         openings_before = openings.records(self.scene)
+        seguidores_antes = [s.antes(self.scene) for s in SEGUIDORES]     # ArchBIM
         try:
             if _ROLLBACK_AS_BEFORE.get(type(cmd)) is type(cmd).do:
                 # The command's own «before» would be a second copy of the
@@ -397,7 +398,9 @@ class History:
         # command (``_followers``) instead of wrapping it, so a tool that
         # looks for its own command on top of the stack (a hot retype)
         # still finds it.
+        juntas = self._seguir(cmd, seguidores_antes)
         self._follow_openings(cmd, openings_before)
+        cmd._followers = juntas + list(getattr(cmd, "_followers", None) or ())
         # The followers run after the tagging above, and a cut or healed
         # opening draws its own rim edges and reveal faces (#1366: that
         # geometry is new too, so it takes the active layer as well).
@@ -413,6 +416,19 @@ class History:
         self._sync_live_cuts()
         self._rebind_dimensions()
         return True
+
+    def _seguir(self, cmd, antes) -> list:
+        """ArchBIM: o que os ``SEGUIDORES`` refizeram (já aplicado), para entrar no mesmo passo de desfazer."""
+        feitos = []
+        for seguidor, estado in zip(SEGUIDORES, antes):
+            try:
+                feito = seguidor.depois(self.scene, estado)
+            except Exception as exc:  # noqa: BLE001 - the command itself stands
+                self._log_failure(cmd, exc)
+                continue
+            if feito is not None:
+                feitos.append(feito)
+        return feitos
 
     def _follow_platforms(self, cmd) -> None:
         """Terrains with live platforms (core/terrain_platform.py): made
@@ -5678,6 +5694,9 @@ def _build(sv):
 #: composer listens: see ``ComposerWindow._on_sheets_edited_outside``.
 #: Held weakly (bound methods as ``weakref.WeakMethod``).
 SHEET_CONTENT_LISTENERS: list = []
+
+#: ArchBIM: ``antes(scene)`` e ``depois(scene, estado)`` em volta de cada comando (archbim/juntas.py)
+SEGUIDORES: list = []
 
 
 def _notify_sheets(scene, sheets: list) -> None:

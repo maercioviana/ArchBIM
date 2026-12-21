@@ -481,6 +481,17 @@ class SectionPlaneMixin:
             segs, rows = cut_chords(idx.tri_v0, idx.tri_e1, idx.tri_e2, n, o,
                                     vis[idx.tri_ent], rows=True,
                                     reach=reach)
+            if segs is not None:                    # ArchBIM: paredes unidas têm um contorno só
+                from archbim.juntas import a_vista
+                unidas = a_vista(self.scene)
+                if unidas:
+                    ents = idx.tri_ent[rows]
+                    juntas = [e for e in set(ents.tolist())
+                              if (getattr(idx.entities[e][0], "attrs", None) or {}).get("junta") in unidas]
+                    if juntas:
+                        import numpy as np
+                        ficam = ~np.isin(ents, juntas)
+                        segs, rows = segs[ficam], rows[ficam]
             if segs is not None:
                 sc = self.scene
                 tags = self._cut_layer_tags(

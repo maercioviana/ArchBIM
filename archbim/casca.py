@@ -31,6 +31,7 @@ from . import cortes
 from . import cortes3d
 from . import cotagem
 from . import matriz as MZ
+from . import juntas
 from . import orcamento_ui
 from . import cotas
 from . import parametros
@@ -257,6 +258,7 @@ class Casca:
         self._auxilios()
         self._menu_archbim()
         self._abridores()
+        juntas.AO_ENCOSTAR = self._paredes_encostaram
         janela._archbim_menu = self.menu_do_botao_direito
         self._projeto_aberto = None
         self.elevacao_aberta = None
@@ -387,11 +389,6 @@ class Casca:
         botao("selecionar", "Seta", "selecionar", "Ferramentas/Selecionar")
         botao("capturar", "Capturar parâmetros", "medir", self.conta_gotas)      # Alt+clique
         botao("injetar", "Aplicar parâmetros", "puxar", self.seringa)           # Ctrl+Alt+clique
-        secao("Projeto")
-        for tipo in MODOS:
-            botao(tipo, E.TIPOS[tipo][0], tipo, lambda t=tipo: self.ferramenta(t), marcavel=True)
-        botao("furo", "Furo na laje", "casca", self.furo_na_laje)
-        botao("converter", "Converter em BIM", "tres_d", self.converter_em_bim)
         secao("Modelagem 3D")
         for chave, rotulo, ic, origem in (
                 ("linha", "Linha", "linha", "Desenhar/Linha"),
@@ -401,11 +398,18 @@ class Casca:
                 ("mover", "Mover", "mover", "Ferramentas/Mover"),
                 ("girar", "Rotacionar", "girar", "Ferramentas/Rotacionar")):
             botao(chave, rotulo, ic, origem)
+        secao("Projeto")
+        for tipo in MODOS:
+            botao(tipo, E.TIPOS[tipo][0], tipo, lambda t=tipo: self.ferramenta(t), marcavel=True)
+        botao("furo", "Furo na laje", "casca", self.furo_na_laje)
+        botao("converter", "Converter em BIM", "tres_d", self.converter_em_bim)
         secao("Modificar")
         for chave, rotulo, ic in (("matriz", "Matriz", "matriz"), ("espelhar", "Espelhar por eixo", "espelhar"),
                                   ("alinhar", "Alinhar", "alinhar"), ("aparar", "Aparar para o canto", "aparar"),
                                   ("dividir", "Dividir elemento", "dividir")):
             botao("mod_" + chave, rotulo, ic, lambda q=chave: self.modificar(q))
+        botao("mod_unir", "Unir paredes", "juncoes", self.unir_paredes)
+        botao("mod_separar", "Separar paredes", "dividir", lambda: self.unir_paredes(False))
         botao("mod_trelica", "Editar treliça", "trelica", self.editar_trelica)
         secao("Operações com sólidos")
         for chave, rotulo, ic in (("solid_union", "União", "uniao"), ("solid_subtract", "Subtração", "subtracao"),
@@ -889,6 +893,9 @@ class Casca:
                 ("Modificar", [("Matriz (copiar em série)…", "Matriz", "matriz", self.abrir_matriz),
                                ("Converter em BIM…", "Converter\nem BIM", "converter", self.converter_em_bim),
                                ("Apagar elemento selecionado", "Apagar", "apagar", self.apagar)]),
+                ("Paredes", [("Unir paredes (seleção)", "Unir\nparedes", "juncoes", self.unir_paredes),
+                             ("Separar paredes (seleção)", "Separar\nparedes", "dividir",
+                              lambda: self.unir_paredes(False))]),
                 ("Portas e janelas", [("Espelhar porta ou janela no eixo X", "Espelhar\nem X", "espelhar_x",
                                        lambda: self.espelhar_vaos("x")),
                                       ("Espelhar porta ou janela no eixo Y", "Espelhar\nem Y", "espelhar",
@@ -1909,6 +1916,45 @@ class Casca:
         self.cena.selection.clear()
         self.janela.viewport.update()
         self.atualizar()
+
+    def unir_paredes(self, ligar=True):
+        """Une as paredes selecionadas às que tocam nelas, ou as separa."""
+        try:
+            mudou = juntas.unir(self.cena, self.historia, self._selecao(), bool(ligar))
+        except ValueError as erro:
+            self.janela.viewport.flash_status(f"Unir paredes: {erro}", 5000)
+            return
+        texto = "unidas às que tocam nelas" if ligar else "separadas das vizinhas"
+        self.janela.viewport.flash_status(f"Paredes {texto}" if mudou else f"As paredes já estão {texto}", 5000)
+        self.janela.viewport.update()
+
+    def _paredes_encostaram(self, cena, movidas, vizinhas):
+        """Uma parede foi movida para cima de outra: a pergunta não trava o programa e vale por este movimento."""
+        if cena is not self.cena or getattr(self, "_perguntando_uniao", False):
+            return
+        self._perguntando_uniao = True
+
+        def responder(botao):
+            self._perguntando_uniao = sim = botao is unir
+            presentes = [g for g in (*movidas, *vizinhas) if any(g is x for x in cena.groups)]
+            movidas_ainda = [g for g in movidas if any(g is x for x in presentes)]
+            try:
+                if cena is self.cena and movidas_ainda:
+                    juntas.unir(cena, self.historia, presentes if sim else movidas_ainda, sim,
+                                alinhar=movidas_ainda if sim else ())
+            finally:
+                self._perguntando_uniao = False
+            self.janela.viewport.update()
+
+        caixa = self._pergunta_uniao = QMessageBox(QMessageBox.Question, "Unir paredes",
+                                                   "A parede encostou em outra. Deseja unir as paredes?", parent=self.janela)
+        caixa.setInformativeText("Unidas, elas formam um volume só, sem linhas no encontro, e cada uma continua editável.")
+        unir = caixa.addButton("Unir", QMessageBox.AcceptRole)
+        caixa.addButton("Manter separadas", QMessageBox.RejectRole)
+        caixa.setDefaultButton(unir)
+        caixa.setAttribute(Qt.WA_DeleteOnClose)
+        caixa.buttonClicked.connect(responder)
+        QTimer.singleShot(0, caixa.open)                  # depois que a ferramenta Mover terminar
 
     # ---- modificar (matriz, espelhar, alinhar, aparar, dividir) -------------------------
     def _perguntar(self, titulo, campos):

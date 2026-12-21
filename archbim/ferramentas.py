@@ -620,6 +620,11 @@ class FerramentaBIM(Tool):
                 chave = {"viga": "topo", "telhado": "base"}.get(self.tipo)
                 desloca = 0.0 if chave is None else extra.get(chave, piso["altura"])
                 extra["z"] = self.nivel - desloca
+            if self.tipo in ("parede", "viga") and isinstance(onde, dict) and G.desenhado_ao_contrario(onde["pontos"]):
+                onde = {**onde, "pontos": onde["pontos"][::-1]}
+                if "cotas" in extra:                    # relativas ao 1º ponto, que agora é o último clique
+                    extra["cotas"] = [v - sobe[-1] for v in sobe[::-1]]
+                    extra["z"] = extra.get("z", E.pavimento(viewport.scene)["cota"]) + sobe[-1]
             if self.tipo == "malha":              # as cotas são relativas ao 1º ponto, que é a cota de «z»
                 extra["z"] = self.alturas[0]
             if isinstance(onde, list):

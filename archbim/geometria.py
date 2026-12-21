@@ -147,6 +147,21 @@ def _meias_esquadrias(pts, fechada, distancia):
     return saida
 
 
+def desenhado_ao_contrario(pts):
+    """True se o traçado deve ser invertido para a linha de referência dar o mesmo lado em qualquer sentido.
+
+    Traçado que contorna uma área fica horário (a face externa, à esquerda, é a de fora); o reto vai da
+    esquerda para a direita e, na vertical, de baixo para cima.
+    """
+    (ax, ay), (bx, by) = pts[0][:2], pts[-1][:2]
+    area = sum((p[0] - ax) * (q[1] - ay) - (q[0] - ax) * (p[1] - ay) for p, q in zip(pts, pts[1:])) / 2
+    comp = sum(math.dist(p[:2], q[:2]) for p, q in zip(pts, pts[1:]))
+    if abs(area) > 1e-3 * comp * comp:
+        return area > 0
+    dx, dy = bx - ax, by - ay
+    return dy < 0 if abs(dx) <= 0.01 * abs(dy) else dx < 0
+
+
 def eixo(p):
     """Os pontos do eixo central: o traçado desenhado, deslocado conforme a linha de referência."""
     ref, pts = p.get("referencia", "eixo"), p["pontos"]
@@ -155,6 +170,15 @@ def eixo(p):
     d = -p["espessura"] / 2 if ref == "face esquerda" else p["espessura"] / 2
     return [(x + dx, y + dy) for (x, y), (dx, dy) in
             zip(pts, _meias_esquadrias(pts, bool(p.get("fechada")), d))]
+
+
+def _ate_a_reta(q, a, b, reta):
+    """``q`` levado, na direção ``a``-``b``, até a ``reta`` (dois pontos)."""
+    (rx, ry), (sx, sy) = reta
+    ux, uy = b[0] - a[0], b[1] - a[1]
+    vx, vy = sx - rx, sy - ry
+    k = ((rx - q[0]) * vy - (ry - q[1]) * vx) / (ux * vy - uy * vx)
+    return q[0] + ux * k, q[1] + uy * k
 
 
 def cotas(p):
@@ -221,6 +245,8 @@ def pecas_parede(p):
         tampas = (cortes, tintas)
 
     desvios = {}
+    # ponta unida a outra parede: em vez do esquadro, termina na reta do encontro (ver ``juntas``)
+    cortes_das_pontas = {(0 if ponta == 0 else n - 1): reta for ponta, reta in (p.get("pontas") or {}).items()}
 
     def ponto(i, k):
         u, v = perfis[i][k]
@@ -228,7 +254,10 @@ def pecas_parede(p):
         if chave not in desvios:
             desvios[chave] = _meias_esquadrias(pts, fechada, u)
         dx, dy = desvios[chave][i]
-        return (pts[i][0] + dx, pts[i][1] + dy, z + sobe[i] + v)
+        x, y = pts[i][0] + dx, pts[i][1] + dy
+        if i in cortes_das_pontas:
+            x, y = _ate_a_reta((x, y), pts[i], pts[1 if i == 0 else i - 1], cortes_das_pontas[i])
+        return (x, y, z + sobe[i] + v)
 
     pecas = []
     m = len(perfis[0])
