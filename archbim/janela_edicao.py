@@ -138,13 +138,16 @@ class Desenho(QWidget):
 POSICAO_VAO = ("largura", "altura", "peitoril")
 PAGINAS_VAO = {
     "porta": (("Porta e abertura", "Marco e folha", ("batente", "espessura_folha")),
+              ("Vão na parede", "Recuo da folha", ("recuo_folha",)),
+              ("Acessórios", "Soleira", ("soleira",)),
               ("Porta e abertura", "Tipo de folha", ("folhas", "visor", "bandeira", "puxador")),
               ("Porta e abertura", "Tipo e ângulo de abertura", ("abertura", "sentido", "graus")),
-              ("Acessórios", "Guarnição", ("guarnicao",))),
+              ("Acessórios", "Guarnição", ("guarnicao", "guarnicao_lado"))),
     "janela": (("Janela e abertura", "Caixilho e folhas", ("batente", "folhas", "travessas")),
                ("Janela e abertura", "Tipo e ângulo de abertura", ("esquadria", "sentido", "graus")),
+               ("Vão na parede", "Recuo do caixilho", ("recuo_folha",)),
                ("Acessórios", "Peitoril e pingadeira", ("pingadeira",)),
-               ("Acessórios", "Guarnição", ("guarnicao",)))}
+               ("Acessórios", "Guarnição", ("guarnicao", "guarnicao_lado")))}
 
 
 class VistasVao(QWidget):
@@ -192,6 +195,8 @@ class VistasVao(QWidget):
         q = max((v.get("batente") or 0.04) * k, 2)
         p.drawRect(QRectF(x0, y0, q, esp))
         p.drawRect(QRectF(x1 - q, y0, q, esp))
+        parede_y = y0
+        y0 += esp * self._fundo(v) if self.tipo == "porta" else 0      # a folha recuada abre de dentro da parede
         vao = (x1 - x0 - 2 * q) / folhas
         direita = v.get("sentido") == "direita"
         p.setPen(QPen(_REF, 1.4))
@@ -217,9 +222,9 @@ class VistasVao(QWidget):
                 p.drawLine(QPointF(a, y0 + esp / 2), QPointF(b, y0 + esp / 2))
         if modelo == "vão livre":
             p.setPen(QPen(_TRACO, 1, Qt.DashLine))
-            p.drawLine(QPointF(x0, y0), QPointF(x1, y0))
-            p.drawLine(QPointF(x0, y0 + esp), QPointF(x1, y0 + esp))
-        Desenho._cota(p, QPointF(x0, y0 + esp), QPointF(x1, y0 + esp), f"{w:.2f}", 12)
+            p.drawLine(QPointF(x0, parede_y), QPointF(x1, parede_y))
+            p.drawLine(QPointF(x0, parede_y + esp), QPointF(x1, parede_y + esp))
+        Desenho._cota(p, QPointF(x0, parede_y + esp), QPointF(x1, parede_y + esp), f"{w:.2f}", 12)
 
     def _frente(self, p, r, v):
         w, h, pe = v["largura"], v["altura"], v.get("peitoril") or 0.0
@@ -301,22 +306,36 @@ class VistasVao(QWidget):
         p.setBrush(Qt.NoBrush)
         ef = max((v.get("espessura_folha") or 0.03) * k, 2)
         p.setPen(QPen(_REF, 1.4))
-        p.drawLine(QPointF(x0 + esp * 0.3, topo_vao + q), QPointF(x0 + esp * 0.3, base_vao - (q if pe else 0)))
+        xf = x0 + esp * self._fundo(v) - (ef if self.tipo == "porta" else 0)
+        p.drawLine(QPointF(xf, topo_vao + q), QPointF(xf, base_vao - (q if pe else 0)))
         if self.tipo == "porta":
-            p.drawRect(QRectF(x0 + esp * 0.3, topo_vao + q, ef, base_vao - topo_vao - q))
+            p.drawRect(QRectF(xf, topo_vao + q, ef, base_vao - topo_vao - q))
         g = (v.get("guarnicao") or 0) * k
         if g:
             p.setPen(QPen(_TRACO, 1))
-            for x in (x0 - 3, x0 + esp):
+            lados = {"frente": (x0 - 3,), "verso": (x0 + esp,)}.get(v.get("guarnicao_lado"), (x0 - 3, x0 + esp))
+            for x in lados:
                 p.drawRect(QRectF(x, topo_vao - g, 3, g + q))
+        sol = (v.get("soleira") or 0) * k
+        if sol and self.tipo == "porta":
+            p.setBrush(QColor("#9e9e9e"))
+            p.drawRect(QRectF(x0 - sol, chao - 4, esp + 2 * sol, 4))
+            p.setBrush(Qt.NoBrush)
         pin = (v.get("pingadeira") or 0) * k
         if pin and pe:
             p.setBrush(QColor("#9e9e9e"))
             p.drawRect(QRectF(x0 - pin - 3, base_vao, esp + pin + 3, 4))
             p.setBrush(Qt.NoBrush)
         p.setPen(_TRACO)
-        p.drawText(QRectF(r.left(), chao - 18, x0 - r.left() - 4, 14), Qt.AlignRight, "fora")
-        p.drawText(QRectF(x0 + esp + 4, chao - 18, 50, 14), Qt.AlignLeft, "dentro")
+        p.drawText(QRectF(r.left(), chao - 18, x0 - r.left(), 14), Qt.AlignLeft, "frente")
+        p.drawText(QRectF(x0 + esp + 4, chao - 18, 50, 14), Qt.AlignLeft, "verso")
+
+    def _fundo(self, v):
+        """Onde fica a folha na espessura da parede (0 = face da frente, 1 = de trás), numa parede de 15 cm."""
+        r = v.get("recuo_folha")
+        if r is None:
+            return 0.5
+        return min(max(r / 0.15, 0.0), 1.0)
 
 
 def _por(w, valor):
@@ -329,7 +348,7 @@ def _por(w, valor):
     elif isinstance(w, QLineEdit):
         w.setText(str(valor))
     elif hasattr(w, "setValue"):
-        w.setValue(valor)
+        w.setValue(w.minimum() if valor is None else valor)        # o mínimo mostra «no meio», «do pavimento»
 
 
 class JanelaEdicao(QDialog):

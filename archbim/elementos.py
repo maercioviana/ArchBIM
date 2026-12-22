@@ -42,11 +42,12 @@ TIPOS = {
         "altura_pico": 4.0, "unir": True}),
     "porta": ("Porta", "IfcDoor", (0.55, 0.36, 0.20), {
         "largura": 0.80, "altura": 2.10, "peitoril": 0.0, "folhas": 1, "abertura": "de abrir", "sentido": "esquerda",
-        "graus": 0.0, "batente": 0.04, "espessura_folha": 0.035, "guarnicao": 0.0, "bandeira": 0.0, "visor": False,
-        "puxador": True}),
+        "graus": 0.0, "batente": 0.04, "espessura_folha": 0.035, "guarnicao": 0.0, "guarnicao_lado": "frente",
+        "bandeira": 0.0, "visor": False, "puxador": True, "recuo_folha": 0.0, "soleira": 0.0}),
     "janela": ("Janela", "IfcWindow", (0.92, 0.92, 0.92), {
         "largura": 1.20, "altura": 1.00, "peitoril": 1.10, "folhas": 2, "esquadria": "de correr",
-        "sentido": "esquerda", "graus": 0.0, "batente": 0.04, "travessas": 0, "guarnicao": 0.0, "pingadeira": 0.0}),
+        "sentido": "esquerda", "graus": 0.0, "batente": 0.04, "travessas": 0, "guarnicao": 0.0,
+        "guarnicao_lado": "frente", "pingadeira": 0.0, "recuo_folha": None}),
     "pilar": ("Pilar", "IfcColumn", (0.72, 0.72, 0.74), {
         "secao": "retangular", "largura": 0.20, "profundidade": 0.30, "altura": None, "angulo": 0.0,
         "elevacao": 0.0, "alma": 0.0056, "mesa": 0.0085, "chapa": 0.0}),
@@ -94,7 +95,7 @@ CORES_VAO = {"batente": (0.93, 0.92, 0.88, 1.0), "folha": (0.55, 0.36, 0.20, 1.0
 ESCOLHAS = {"montagem": ("completo", "volume"), "telha": tuple(T.TELHAS), "telhas": T.DESENHOS,
             "tesoura": T.TESOURAS, "secao": G.SECOES, "forma": G.TELHADOS, "referencia": G.REFERENCIAS,
             "abertura": ("de abrir", "de correr", "vão livre"), "sentido": ("esquerda", "direita"),
-            "esquadria": ("de correr", "de abrir", "fixa", "maxim-ar"),
+            "esquadria": ("de correr", "de abrir", "fixa", "maxim-ar"), "guarnicao_lado": ("frente", "verso", "os dois"),
             "cumeeira": ("automática", "em x", "em y"), "reforma": REFORMA,
             "estrutura": G.ESTRUTURAS, "forma_topo": G.FORMAS_TOPO, "plano": G.PLANOS,
             "perfil": tuple(G.PERFIS_PAREDE), "degraus": ES.DEGRAUS, "tipo_escada": ES.FORMAS, "apoio": ES.APOIOS, "material": ES.MATERIAIS,

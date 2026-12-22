@@ -525,15 +525,24 @@ def _quadro(x0, y0, x1, y1, z0, z1, borda, miolo="vidro"):
             (caixa(x0 + borda, y0 + borda, meio - 0.003, x1 - borda, y1 - borda, meio + 0.003), miolo)]
 
 
-def _guarnicao(w, h, g, baixo):
+def _guarnicao(w, h, g, baixo, lado="frente", t=0.0):
+    """Guarnição na face da frente (z = 0), na de trás (z = -t) ou nas duas."""
     if g <= 0:
         return []
     y0 = -g if baixo else 0.0
-    pecas = [caixa(-g, y0, 0.0, 0.0, h + g, 0.012), caixa(w, y0, 0.0, w + g, h + g, 0.012),
-             caixa(0.0, h, 0.0, w, h + g, 0.012)]
-    if baixo:
-        pecas.append(caixa(0.0, -g, 0.0, w, 0.0, 0.012))
+    pecas = []
+    for z0 in {"frente": (0.0,), "verso": (-t - 0.012,), "os dois": (0.0, -t - 0.012)}.get(lado, (0.0,)):
+        z1 = z0 + 0.012
+        pecas += [caixa(-g, y0, z0, 0.0, h + g, z1), caixa(w, y0, z0, w + g, h + g, z1), caixa(0.0, h, z0, w, h + g, z1)]
+        if baixo:
+            pecas.append(caixa(0.0, -g, z0, w, 0.0, z1))
     return [(f, "batente") for f in pecas]
+
+
+def _recuar(pecas, recuo, t, folga):
+    """Empurra as folhas para dentro da parede, sem passar da face de trás."""
+    r = min(max(recuo, 0.0), max(t - folga, 0.0))
+    return pecas if not r else [([[(x, y, z - r) for x, y, z in f] for f in faces], cor) for faces, cor in pecas]
 
 
 def porta(p):
@@ -548,14 +557,17 @@ def porta(p):
         raise ValueError("porta pequena demais para o batente e a bandeira")
     pecas = [(caixa(0, 0, fundo, q, h, -0.002), "batente"), (caixa(w - q, 0, fundo, w, h, -0.002), "batente"),
              (caixa(q, h - q, fundo, w - q, h, -0.002), "batente")]
-    pecas += _guarnicao(w, h, p.get("guarnicao", 0.0), False)
+    pecas += _guarnicao(w, h, p.get("guarnicao", 0.0), False, p.get("guarnicao_lado", "frente"), t)
+    soleira = max(0.0, p.get("soleira", 0.0))
+    if soleira:                                        # pedra no piso do vão, avançando nas duas faces
+        pecas.append((caixa(0.0, 0.0, -t - soleira, w, 0.02, soleira), "pedra"))
     if bandeira:
         pecas.append((caixa(q, topo, fundo, w - q, topo + q, -0.002), "batente"))
         pecas.append((caixa(q, topo + q, -0.031, w - q, h - q, -0.025), "vidro"))
     if modelo == "vão livre":
         return pecas
     folhas = max(1, int(p.get("folhas", 1)))
-    vao = (w - 2 * q) / folhas
+    vao, fixas = (w - 2 * q) / folhas, len(pecas)
     direita = p.get("sentido", "esquerda") == "direita"
     for i in range(folhas):
         x0, x1 = q + i * vao + 0.003, q + (i + 1) * vao - 0.003
@@ -581,7 +593,7 @@ def porta(p):
             hx, ang = (x1, -graus) if na_direita else (x0, graus)
             folha = [(_girar_y(faces, hx, z1, ang), cor) for faces, cor in folha]
         pecas += folha
-    return pecas
+    return pecas[:fixas] + _recuar(pecas[fixas:], p.get("recuo_folha", 0.0), t, ef + 0.06)
 
 
 def janela(p):
@@ -597,12 +609,14 @@ def janela(p):
     meio = -t / 2
     pecas = [(caixa(0, 0, fundo, q, h, -0.002), "batente"), (caixa(w - q, 0, fundo, w, h, -0.002), "batente"),
              (caixa(q, 0, fundo, w - q, q, -0.002), "batente"), (caixa(q, h - q, fundo, w - q, h, -0.002), "batente")]
-    pecas += _guarnicao(w, h, p.get("guarnicao", 0.0), True)
+    pecas += _guarnicao(w, h, p.get("guarnicao", 0.0), True, p.get("guarnicao_lado", "frente"), t)
     soleira = p.get("pingadeira", 0.0)
     if soleira > 0:
         pecas.append((caixa(-0.02, -0.03, -0.002, w + 0.02, 0.0, soleira), "pedra"))
     folhas = 1 if modelo == "maxim-ar" else folhas
     vao = (w - 2 * q) / folhas
+    if p.get("recuo_folha") is not None:                   # sem recuo, o caixilho fica no meio da parede
+        meio = min(max(-p["recuo_folha"], -t + 0.06), -0.06)
     for i in range(folhas):
         x0, x1 = q + i * vao, q + (i + 1) * vao
         z = meio - (0.036 if modelo == "de correr" and i % 2 else 0.0)

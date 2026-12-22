@@ -83,9 +83,25 @@ def test_janela_de_porta_tem_paginas_e_modelo_da_biblioteca(janela):
     c.cena.version += 1
     c.atualizar()
     j = c.janela_edicao
-    assert j.paginas.count() == 4 and "Marco" in j.paginas.itemText(0)
+    assert j.paginas.count() == 6 and "Marco" in j.paginas.itemText(0)
     nome = next(n for n in (j.tipo_lib.itemText(i) for i in range(j.tipo_lib.count())) if "dupla" in n.lower())
     from archbim.painel_propriedades import itens_do_tipo
     j._do_tipo(itens_do_tipo("porta")[nome], "porta")
     assert j.mudancas()["folhas"] == 2                       # o modelo escolhido entra nos campos
     j.desenho.grab()                                        # as três vistas se desenham sem erro
+
+
+def test_recuo_soleira_e_guarnicao_dos_dois_lados():
+    from archbim import geometria as G
+    base = {"largura": 0.8, "altura": 2.1, "espessura_parede": 0.2}
+    def zmin(pecas, cor):
+        return min(z for f, c in pecas if c == cor for face in f for _x, _y, z in face)
+    simples = G.porta(base)
+    recuada = G.porta({**base, "recuo_folha": 0.08})
+    assert abs(zmin(recuada, "folha") - zmin(simples, "folha") + 0.08) < 1e-9
+    assert any(c == "pedra" for _f, c in G.porta({**base, "soleira": 0.03}))
+    dois = G.janela({**base, "altura": 1.0, "guarnicao": 0.05, "guarnicao_lado": "os dois"})
+    um = G.janela({**base, "altura": 1.0, "guarnicao": 0.05})
+    assert len(dois) == len(um) + 4
+    meio = G.janela({**base, "altura": 1.0})
+    assert G.janela({**base, "altura": 1.0, "recuo_folha": None}) == meio      # sem recuo: no meio, como antes

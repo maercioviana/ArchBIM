@@ -28,7 +28,8 @@ ROTULOS = {
     "referencia": "Linha de referência", "elevacao": "Elevação da base", "abertura": "Abertura",
     "sentido": "Dobradiça", "graus": "Aberta (graus)", "batente": "Batente", "espessura_folha": "Espessura da folha",
     "guarnicao": "Guarnição", "bandeira": "Bandeira (altura)", "visor": "Visor de vidro", "puxador": "Puxador",
-    "esquadria": "Esquadria", "travessas": "Travessas", "pingadeira": "Pingadeira (avanço)", "chapa": "Chapa de base",
+    "esquadria": "Esquadria", "travessas": "Travessas", "pingadeira": "Pingadeira (avanço)", "guarnicao_lado": "Guarnição em",
+    "recuo_folha": "Recuo da folha (da face)", "soleira": "Soleira (avanço)", "chapa": "Chapa de base",
     "cumeeira": "Cumeeira", "espelho_max": "Espelho máximo", "degraus": "Degraus",
     "espessura_degrau": "Espessura do degrau", "guarda_corpo": "Guarda-corpo", "altura_guarda": "Altura do guarda-corpo",
     "peca": "Peça", "nome": "Nome", "cor": "Cor", "comprimento": "Comprimento", "desnivel": "Desnível (fim − início)", "x": "Posição X", "y": "Posição Y",
@@ -120,7 +121,7 @@ def campo(chave, padrao, valor, tipo=None):
     c.setRange(-1000, 1000)
     c.setSingleStep(5 if chave in ("angulo", "graus", "inclinacao") else 0.05)
     if valor is None:                       # segue o pavimento
-        c.setSpecialValueText("do pavimento")
+        c.setSpecialValueText("no meio" if chave == "recuo_folha" else "do pavimento")
         c.setValue(c.minimum())
     else:
         c.setValue(valor)
