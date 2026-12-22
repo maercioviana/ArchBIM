@@ -282,6 +282,8 @@ def test_canto_de_paredes_unidas(cena, m, area):
     assert outra is b and len(delas) == 1
     C.aplicar(s, h, [(a, a.mesh, [e]), (b, b.mesh, delas)], m)
     assert antes - volume(a) - volume(b) == pytest.approx(2.8 * area, rel=0.01)
+    em_pe = [x for x in a.mesh.edges if abs(x.a.z() - x.b.z()) > 1 and not C.na_junta(x) and x.a.x() > 3.5]
+    assert em_pe and all(x.soft == (m.get("forma") == C.CURVO) for x in em_pe if a.xform.map(x.a).y() < -0.09)
     b = E.editar(s, h, b, comprimento=5.0)                                  # refaz as duas: o canto continua cortado
     a = E.por_id(s, E.dados(a)["id"])
     assert volume(a) + volume(b) == pytest.approx(antes + 2 * 0.2 * 2.8 - 2.8 * area, rel=1e-3)

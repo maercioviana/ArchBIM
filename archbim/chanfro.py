@@ -383,7 +383,7 @@ def _lamina(cena, g, e, m):
     return [e.a + p for p in corte], malha
 
 
-def _subtrair(malha, laminas):
+def _subtrair(malha, laminas, lisa):
     fontes = solids._Sources()
     try:
         corpo = solids._to_manifold(Group(malha, name="parede"), fontes, 0)
@@ -402,6 +402,11 @@ def _subtrair(malha, laminas):
             if f is not None and any(abs(V.dotProduct(n, f.normal().normalized())) > 0.9999
                                      and abs(V.dotProduct(e.a - q, n)) < 1e-4 for n, q in planos):
                 e.hidden = True
+        elif len(e.faces) == 2 and lisa and abs(e.a.z() - e.b.z()) > 1e-3:
+            de_corte = [any(abs(V.dotProduct(n, f.normal().normalized())) > 0.9999
+                            and abs(V.dotProduct(e.a - q, n)) < 1e-4 for n, q in planos) for f in e.faces]
+            if any(de_corte) and V.dotProduct(e.faces[0].normal(), e.faces[1].normal()) > 0.7:
+                e.soft = True                             # onde a curva encosta na face da parede não há linha
     return nova
 
 
@@ -415,7 +420,7 @@ def cortar(cena, g, malha, arestas, m):
         raise ValueError("num elemento do ArchBIM, escolha arestas entre duas faces em ângulo")
     if resto:
         planejar(malha, resto, m).aplicar(malha)
-    return _subtrair(malha, laminas) if laminas else malha
+    return _subtrair(malha, laminas, m["forma"] == CURVO) if laminas else malha
 
 
 def _giro(d):
