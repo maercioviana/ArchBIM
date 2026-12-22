@@ -13,6 +13,7 @@ from PySide6.QtGui import QMatrix4x4, QVector3D
 
 from core.history import CompoundCommand, MoveGroupCommand
 
+from . import chanfro
 from . import elementos as E
 
 TIPOS_OK = ("parede", "laje", "viga", "escada", "rampa", "guarda", "cortina", "membrana", "malha", "morph", "massa",
@@ -37,6 +38,8 @@ def _mundo(g):
         d["furos"] = [[mapa(*p[:2]) for p in h] for h in d["furos"]]
     if "ponto" in d:
         d["ponto"] = mapa(*d["ponto"][:2])
+    if d.get("chanfros"):
+        d["chanfros"] = chanfro.soltos(d, lambda p: m.map(QVector3D(*p)).toTuple())
     d["z"] = d.get("z", 0.0) + m.column(3).z()
     if "angulo" in d:
         d["angulo"] += math.degrees(math.atan2(m.column(0).y(), m.column(0).x()))
@@ -62,6 +65,8 @@ def _aplicar(d, f, dang=0.0, dz=0.0, eixo=None):
         novo["ponto"] = list(f(*novo["ponto"][:2]))
     if "angulo" in novo:
         novo["angulo"] = 2 * eixo - novo["angulo"] if eixo is not None else novo["angulo"] + dang
+    if novo.get("chanfros"):
+        novo["chanfros"] = chanfro.soltos(novo, lambda p: (*f(*p[:2]), p[2] + dz))
     novo["z"] = novo["z"] + dz
     return novo
 
@@ -199,6 +204,7 @@ def dividir(cena, historia, grupo, distancia):
     segunda["pontos"] = [ponto, list(p1)]
     if d.get("cotas"):
         segunda["cotas"] = [d["cotas"][0] + (d["cotas"][-1] - d["cotas"][0]) * distancia / comp, d["cotas"][-1]]
-    primeira = E.editar(cena, historia, grupo, pontos=[_local(grupo, p0), _local(grupo, ponto)],
+    chanfros = {"chanfros": chanfro.soltos(E.dados(grupo))} if d.get("chanfros") else {}
+    primeira = E.editar(cena, historia, grupo, **chanfros, pontos=[_local(grupo, p0), _local(grupo, ponto)],
                         **({"cotas": [d["cotas"][0], segunda["cotas"][0]]} if d.get("cotas") else {}))
     return primeira, E.criar_varios(cena, historia, d["tipo"], [segunda])[0]

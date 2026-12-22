@@ -142,6 +142,10 @@ class _EdgeRound:
     radius: float = 0.0          # of the circular arc this edge's size gives
     ends: dict = field(default_factory=dict)      # vertex id → section points
     end_kind: dict = field(default_factory=dict)  # vertex id → "cap"/"open"/"chain"/"corner"
+    t2: float | None = None      # ArchBIM: tangent distance on f2 when it differs
+
+    def back(self, face) -> float:
+        return self.t if face is self.f1 or self.t2 is None else self.t2
 
 
 @dataclass
@@ -280,14 +284,18 @@ def _line_intersection_2d(P, u, Q, v, normal):
 
 def plan_fillet(mesh, edges, radius: float, segments: int = 8,
                 profile: float = CIRCULAR, measure: str = "radius",
-                corners: str = "round", shape: str | None = None):
+                corners: str = "round", shape: str | None = None,
+                sides: dict | None = None):
     """Plan the rounding of ``edges`` (of ``mesh``) to the size ``radius``,
     read as ``measure`` (one of :data:`MEASURES`), with the section shaped
     by ``profile`` and box corners closed as ``corners`` says (one of
     :data:`CORNERS`) — or, with a ``shape`` from
     :data:`core.bevel_profiles.PRESETS`, the section drawn as that
     outline. Returns a :class:`FilletPlan`, or a message (str)
-    saying why it cannot be done."""
+    saying why it cannot be done.
+
+    ArchBIM: ``sides`` ({edge id: (distance on f1, distance on f2)}, f1 and
+    f2 as in ``edge.faces``) cuts a flat chamfer with those distances."""
     edges = [e for e in dict.fromkeys(edges)]
     if not edges:
         return tr("Pick an edge to round.")
@@ -308,7 +316,7 @@ def plan_fillet(mesh, edges, radius: float, segments: int = 8,
     if shape is not None:
         outline = bevel_profiles.sample(shape, segments)
     circular = abs(profile - CIRCULAR) < 1e-9
-    segments = max(int(segments), 1)
+    segments = 1 if sides is not None else max(int(segments), 1)
     rounds: dict[int, _EdgeRound] = {}
     for e in edges:
         faces = list(e.faces)
@@ -343,8 +351,12 @@ def plan_fillet(mesh, edges, radius: float, segments: int = 8,
             c_off, offsets = _outline_offsets(w1, w2, t, pts)
         elif not circular:
             c_off, offsets = _superellipse_offsets(w1, w2, t, profile, segments)
+        t2 = None
+        if sides is not None:
+            t, t2 = sides[id(e)]
+            c_off, offsets = w1 * t + w2 * t2, [w1 * t, w2 * t2]
         rounds[id(e)] = _EdgeRound(e, f1, f2, d, w1, w2, t, c_off, offsets,
-                                   sign, arc_radius)
+                                   sign, arc_radius, t2=t2)
 
     # Which rounded edges meet at each vertex.
     at_vertex: dict[int, list] = {}
@@ -372,7 +384,7 @@ def plan_fillet(mesh, edges, radius: float, segments: int = 8,
             w = r.w1 if face is r.f1 else r.w2
             mid = (r.edge.v0.position + r.edge.v1.position) * 0.5
             p = pts[0]
-            q = p + ((mid - p) - w * r.t) * 1e-3
+            q = p + ((mid - p) - w * r.back(face)) * 1e-3
             if not _point_in_face_solid(face, q):
                 return "outside"
         key = (id(face), id(v))
@@ -477,8 +489,8 @@ def plan_fillet(mesh, edges, radius: float, segments: int = 8,
                     q = other[0]
                     wq = q.w1 if q.f1 is f else q.w2
                     normal = f.normal().normalized()
-                    hit = _line_intersection_2d(v.position + w * r.t, r.d,
-                                                v.position + wq * q.t, q.d, normal)
+                    hit = _line_intersection_2d(v.position + w * r.back(f), r.d,
+                                                v.position + wq * q.back(f), q.d, normal)
                     if hit is None:
                         return tr("The corner at {p} is not a simple corner.",
                                   p=_fmt(v.position))

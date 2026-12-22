@@ -48,6 +48,7 @@ def grupos(c):
     barra.cut.changed.connect(lambda: corte.setEnabled(barra.cut.isEnabled()))
 
     grupos = [
+        ("Arestas", [("Chanfrar ou bolear arestas e segmentos", "Chanfrar\nBolear", "chanfrar", c.chanfrar)]),
         ("Booleanas vivas", [base(solidos + "União viva", "União\nviva"),
                              base(solidos + "Subtração viva", "Subtração\nviva"),
                              base(solidos + "Interseção viva", "Interseção\nviva"),

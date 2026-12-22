@@ -27,6 +27,8 @@ from . import recorte
 
 #: marca, no ``ext`` do grupo, de com quem e como o sólido dele foi unido
 CHAVE = "archbim_juntas"
+#: marca, no ``ext``, de que a malha já tem os chanfros do elemento (``chanfro.py``); malha nova, sem a marca
+CHANFRADA = "archbim_chanfrada"
 #: folga de desenho: paredes a menos disto se encostam
 FOLGA = 0.02
 #: dois pontos a menos disto são o mesmo
@@ -631,6 +633,7 @@ def _refazer(cena, todas, encostadas, perto):
         _manter_pintura(p.g.mesh, malha)
         ext = copy.deepcopy(p.g.ext)
         ext.pop(CHAVE, None)
+        ext.pop(CHANFRADA, None)
         if nova:
             ext[CHAVE] = nova
         trocas.append((p.g, p.g.mesh, malha))

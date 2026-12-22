@@ -31,7 +31,7 @@ from . import cortes
 from . import cortes3d
 from . import cotagem
 from . import matriz as MZ
-from . import juntas
+from . import chanfro, juntas
 from . import orcamento_ui
 from . import cotas
 from . import parametros
@@ -64,6 +64,7 @@ from .ferramentas import FUROS, METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, Pu
 from .faixa import Faixa
 from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, campos_de, extras_de, parametros_de
 from .icones import icone, imagem_programa
+from .janela_chanfro import FerramentaChanfro
 from .janela_edicao import JanelaEdicao
 from .mapas import Mapas
 from .painel_propriedades import Painel as PainelPropriedades
@@ -260,6 +261,7 @@ class Casca:
         self._menu_archbim()
         self._abridores()
         juntas.AO_ENCOSTAR = self._paredes_encostaram
+        chanfro.AO_PERDER = lambda texto: self.janela.viewport.flash_status(texto, 8000)
         janela._archbim_menu = self.menu_do_botao_direito
         self._projeto_aberto = None
         self.elevacao_aberta = None
@@ -397,7 +399,8 @@ class Casca:
                 ("circulo", "Círculo", "circulo", "Desenhar/Formas/Círculo"),
                 ("puxar", "Empurrar/Puxar", "puxar", "Ferramentas/Empurrar / Puxar"),
                 ("mover", "Mover", "mover", "Ferramentas/Mover"),
-                ("girar", "Rotacionar", "girar", "Ferramentas/Rotacionar")):
+                ("girar", "Rotacionar", "girar", "Ferramentas/Rotacionar"),
+                ("chanfrar", "Chanfrar / Bolear", "chanfrar", self.chanfrar)):
             botao(chave, rotulo, ic, origem)
         secao("Projeto")
         for tipo in MODOS:
@@ -897,6 +900,7 @@ class Casca:
                                 ("Capturar parâmetros (Alt+clique)", "Capturar", "capturar", self.conta_gotas),
                                 ("Aplicar parâmetros (Ctrl+Alt+clique)", "Aplicar", "aplicar", self.seringa)]),
                 ("Modificar", [("Matriz (copiar em série)…", "Matriz", "matriz", self.abrir_matriz),
+                               ("Chanfrar ou bolear arestas e segmentos…", "Chanfrar\nBolear", "chanfrar", self.chanfrar),
                                ("Converter em BIM…", "Converter\nem BIM", "converter", self.converter_em_bim),
                                ("Apagar elemento selecionado", "Apagar", "apagar", self.apagar)]),
                 ("Paredes", [("Unir paredes (seleção)", "Unir\nparedes", "juncoes", self.unir_paredes),
@@ -2411,6 +2415,13 @@ class Casca:
         self.cena.selection.clear()
         self.cena.selection.add(novo)
         self.janela.viewport.update()
+        self.atualizar()
+
+    def chanfrar(self):
+        """Arestas de sólidos e elementos, ou cantos de segmentos: corte reto ou boleado."""
+        vp = self.janela.viewport
+        vp.set_active_tool(FerramentaChanfro(self))
+        vp.setFocus()
         self.atualizar()
 
     def modificar(self, qual):

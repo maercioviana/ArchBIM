@@ -1094,6 +1094,8 @@ def trechos(d):
         j = (i + 1) % n
         t = {**d, "pontos": [list(pts[i]), list(pts[j])], "fechada": False, "z": d["z"] + c[i]}
         t.pop("cotas", None)
+        if d.get("chanfros"):
+            t["chanfros"] = chanfro.soltos(d)
         if abs(c[j] - c[i]) > 1e-9:
             t["cotas"] = [0.0, c[j] - c[i]]
         saida.append(t)
@@ -1395,3 +1397,4 @@ def apagar(cena, historia, grupo):
 
 
 from . import juntas  # noqa: E402,F401  (as paredes se unem depois de cada comando)
+from . import chanfro  # noqa: E402,F401  (e os chanfros voltam depois da união)
