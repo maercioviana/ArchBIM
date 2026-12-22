@@ -456,6 +456,8 @@ def _ao_copiar(grupo):
         _LOTE["pendentes"].append((d, "parede"))
     if d.get("canto"):
         d["canto"] = _LOTE["ids"].setdefault("canto:" + d["canto"], uuid.uuid4().hex[:12])
+    if d.get("conjunto"):                              # o grupo copiado é um grupo novo
+        d["conjunto"] = _LOTE["ids"].setdefault("conjunto:" + d["conjunto"], uuid.uuid4().hex[:12])
 
 
 _grupos.COPY_HOOKS.append(_ao_copiar)
@@ -1080,6 +1082,49 @@ def criar(cena, historia, tipo, **extra):
     _camada(cena, grupo.layer)
     _executar(historia, InsertGroupCommand(grupo))
     return grupo
+
+
+def trechos(d):
+    """Os dados de ``d`` (parede de vários pontos) partidos em um por trecho: z e desnível de cada um."""
+    pts, c = d["pontos"], G.cotas(d)
+    n = len(pts)
+    saida = []
+    for i in range(n if d.get("fechada") else n - 1):
+        j = (i + 1) % n
+        t = {**d, "pontos": [list(pts[i]), list(pts[j])], "fechada": False, "z": d["z"] + c[i]}
+        t.pop("cotas", None)
+        if abs(c[j] - c[i]) > 1e-9:
+            t["cotas"] = [0.0, c[j] - c[i]]
+        saida.append(t)
+    return saida
+
+
+def separar_em_trechos(cena, historia, grupo):
+    """Parte a parede de vários trechos em paredes de um trecho só, num passo; as portas e janelas vão junto.
+
+    As partes ficam agrupadas (``conjunto``), como estavam; devolve os grupos novos.
+    """
+    d = dados(grupo)
+    if not d or d["tipo"] != "parede":
+        raise ValueError("selecione uma parede")
+    partes = trechos(d)
+    if len(partes) < 2:
+        raise ValueError("a parede já tem um trecho só")
+    conjunto = d.get("conjunto") or uuid.uuid4().hex[:12]
+    novos = []
+    for i, t in enumerate(partes):
+        t.update(id=d["id"] if i == 0 else uuid.uuid4().hex[:12], conjunto=conjunto)
+        novos.append(_sob_telhados(cena, _solido(t, grupo.layer, grupo.xform)))
+    vaos, refeitos = vaos_de(cena, grupo), []
+    for v in vaos:
+        dv = {**dados(v), "segmento": 0}
+        dv["parede"] = partes[dados(v)["segmento"]]["id"]
+        refeitos.append(_vao(novos[dados(v)["segmento"]], dv))
+    velhos = [*vaos, grupo]
+    refeitas = _molduras_refeitas(cena, extras=[*novos, *refeitos], fora=velhos)
+    _executar(historia, CompoundCommand([DeleteGroupCommand(g) for g in velhos]
+                                        + [InsertGroupCommand(g) for g in [*novos, *refeitos]] + refeitas))
+    return novos
 
 
 def criar_varios(cena, historia, tipo, lista):

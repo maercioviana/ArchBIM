@@ -64,6 +64,7 @@ from .ferramentas import FUROS, METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, Pu
 from .faixa import Faixa
 from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, campos_de, extras_de, parametros_de
 from .icones import icone, imagem_programa
+from .janela_edicao import JanelaEdicao
 from .mapas import Mapas
 from .painel_propriedades import Painel as PainelPropriedades
 from .materiais import DialogoMateriais
@@ -410,6 +411,10 @@ class Casca:
             botao("mod_" + chave, rotulo, ic, lambda q=chave: self.modificar(q))
         botao("mod_unir", "Unir paredes", "juncoes", self.unir_paredes)
         botao("mod_separar", "Separar paredes", "dividir", lambda: self.unir_paredes(False))
+        botao("mod_agrupar", "Agrupar", "juncoes", self.agrupar)
+        botao("mod_desagrupar", "Desagrupar", "dividir", lambda: self.agrupar(False))
+        botao("mod_grupo", "Selecionar o grupo", "selecionar", self.selecionar_grupo)
+        botao("mod_trechos", "Parede em trechos", "dividir", self.parede_em_trechos)
         botao("mod_trelica", "Editar treliça", "trelica", self.editar_trelica)
         secao("Operações com sólidos")
         for chave, rotulo, ic in (("solid_union", "União", "uniao"), ("solid_subtract", "Subtração", "subtracao"),
@@ -531,6 +536,7 @@ class Casca:
         ref = self._dock("Reforma", "ab_reforma", self._paleta_reforma(), Qt.RightDockWidgetArea)
         w.tabifyDockWidget(bib, ref)
         self.propriedades = PainelPropriedades(self)
+        self.janela_edicao = JanelaEdicao(self)
         prop = self._dock("Propriedades", "ab_propriedades", self.propriedades, Qt.RightDockWidgetArea)
         w.tabifyDockWidget(bib, prop)
         prop.raise_()                              # embaixo do navegador, os dois à vista
@@ -895,7 +901,12 @@ class Casca:
                                ("Apagar elemento selecionado", "Apagar", "apagar", self.apagar)]),
                 ("Paredes", [("Unir paredes (seleção)", "Unir\nparedes", "juncoes", self.unir_paredes),
                              ("Separar paredes (seleção)", "Separar\nparedes", "dividir",
-                              lambda: self.unir_paredes(False))]),
+                              lambda: self.unir_paredes(False)),
+                             ("Agrupar os selecionados", "Agrupar", "juncoes", self.agrupar),
+                             ("Tirar os selecionados do grupo", "Desagrupar", "dividir", lambda: self.agrupar(False)),
+                             ("Selecionar o grupo do elemento", "Selecionar\no grupo", "selecionar", self.selecionar_grupo),
+                             ("Partir a parede antiga em um elemento por trecho", "Parede em\ntrechos", "dividir",
+                              self.parede_em_trechos)]),
                 ("Portas e janelas", [("Espelhar porta ou janela no eixo X", "Espelhar\nem X", "espelhar_x",
                                        lambda: self.espelhar_vaos("x")),
                                       ("Espelhar porta ou janela no eixo Y", "Espelhar\nem Y", "espelhar",
@@ -1259,6 +1270,11 @@ class Casca:
             nome = E.TIPOS[d["tipo"]][0]
             self._montar_info(d["tipo"], d, f"Editar: {nome}" if n == 1 else f"Editar: {n} × {nome}", True)
         self.barra_edicao.setVisible(self.selecionado is not None)
+        if self.selecionado is not None and E.dados(self.selecionado)["tipo"] in MODOS:
+            self.janela_edicao.mostrar(self.selecionados)
+        else:
+            self.janela_edicao.chave = None
+            self.janela_edicao.hide()
         self._encher_navegador(pavs)
         self.mapas.encher()
         self.propriedades.atualizar()
@@ -1927,6 +1943,40 @@ class Casca:
         texto = "unidas às que tocam nelas" if ligar else "separadas das vizinhas"
         self.janela.viewport.flash_status(f"Paredes {texto}" if mudou else f"As paredes já estão {texto}", 5000)
         self.janela.viewport.update()
+
+    def agrupar(self, juntar=True):
+        """Põe os elementos selecionados num grupo novo, ou os tira do grupo."""
+        try:
+            juntas.agrupar(self.cena, self.historia, list(self.cena.selection), juntar)
+        except ValueError as erro:
+            self.janela.viewport.flash_status(f"Agrupar: {erro}", 5000)
+            return
+        self.janela.viewport.flash_status("Grupo criado: «Selecionar o grupo» escolhe todos de uma vez" if juntar
+                                          else "Os elementos saíram do grupo", 5000)
+
+    def selecionar_grupo(self):
+        """Seleciona todos os do grupo dos elementos selecionados (para editar ou mover juntos)."""
+        todos = {id(x): x for g in list(self.cena.selection) for x in juntas.do_conjunto(self.cena, g)}
+        self.cena.selection.clear()
+        for g in todos.values():
+            self.cena.selection.add(g)
+        self.cena.version += 1
+        self.janela.viewport.update()
+        self.atualizar()
+
+    def parede_em_trechos(self):
+        """Parede de vários trechos (de projeto antigo) vira uma parede por trecho, agrupadas."""
+        feitos = 0
+        for g in [g for g in self._selecao() if E.dados(g)["tipo"] == "parede"]:
+            try:
+                E.separar_em_trechos(self.cena, self.historia, E.atual(self.cena, g) or g)
+                feitos += 1
+            except ValueError:
+                pass
+        self.janela.viewport.flash_status(f"{feitos} parede(s) partidas em trechos" if feitos
+                                          else "Selecione uma parede com mais de um trecho", 5000)
+        self.cena.selection.clear()
+        self.atualizar()
 
     def _paredes_encostaram(self, cena, movidas, vizinhas):
         """Uma parede foi movida para cima de outra: a pergunta não trava o programa e vale por este movimento."""

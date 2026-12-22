@@ -627,6 +627,10 @@ class FerramentaBIM(Tool):
                     extra["z"] = extra.get("z", E.pavimento(viewport.scene)["cota"]) + sobe[-1]
             if self.tipo == "malha":              # as cotas são relativas ao 1º ponto, que é a cota de «z»
                 extra["z"] = self.alturas[0]
+            if self.tipo == "parede" and isinstance(onde, dict):     # cada trecho é uma parede; os encontros se unem
+                base = {"z": E.pavimento(viewport.scene)["cota"], **extra, **onde}
+                extra.pop("cotas", None)
+                onde = [{k: v for k, v in t.items() if k in ("pontos", "fechada", "z", "cotas")} for t in E.trechos(base)]
             if isinstance(onde, list):
                 E.criar_varios(viewport.scene, viewport.history, self.tipo, [{**extra, **o} for o in onde])
             else:

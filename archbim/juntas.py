@@ -663,6 +663,21 @@ def _avisar(cena, antes, todas, encostadas):
 history.SEGUIDORES.append(Seguidor)
 
 
+def agrupar(cena, historia, grupos, juntar=True):
+    """Põe os elementos num grupo novo (ou os tira do grupo); clicar num deles escolhe o grupo inteiro."""
+    import uuid
+    grupos = [g for g in grupos if E.dados(g)]
+    if len(grupos) < (2 if juntar else 1):
+        raise ValueError("selecione dois elementos ou mais" if juntar else "selecione os elementos do grupo")
+    E._executar(historia, Marcar(grupos, "conjunto", uuid.uuid4().hex[:12] if juntar else ""))
+
+
+def do_conjunto(cena, grupo):
+    """Os elementos do mesmo grupo que ``grupo`` (ele incluído), ou só ele."""
+    c = (E.dados(grupo) or {}).get("conjunto")
+    return [g for g, d in E.todos(cena) if d.get("conjunto") == c] if c else [grupo]
+
+
 def a_vista(cena):
     """Os ids das paredes visíveis: a face encostada numa delas não é cortada nem desenhada, a união é uma só."""
     return {d["id"] for g, d in E.todos(cena) if d["tipo"] == "parede" and (g.ext or {}).get(CHAVE)
@@ -705,22 +720,22 @@ def unir(cena, historia, grupos, ligar=True, alinhar=()):
                 comandos += [history.MoveGroupCommand(x, QVector3D(*passo, 0.0)) for x in [g, *E.vaos_de(cena, g)]]
     mudam = [g for g in grupos if E.dados(g).get("unir", True) != ligar]
     if mudam:
-        comandos.append(_Marcar(mudam, ligar))
+        comandos.append(Marcar(mudam, "unir", ligar))
     if comandos:
         E._executar(historia, history.CompoundCommand(comandos))
     return bool(comandos)
 
 
-class _Marcar(history.Command):
-    """Liga ou desliga «unir» nas paredes; quem refaz os sólidos é o ``Seguidor``."""
+class Marcar(history.Command):
+    """Muda um dado (``unir``, ``conjunto``) sem refazer o elemento; se for preciso, o ``Seguidor`` refaz o sólido."""
 
-    def __init__(self, grupos, ligar):
-        self.grupos, self.ligar, self.antes = list(grupos), ligar, None
+    def __init__(self, grupos, chave, valor):
+        self.grupos, self.chave, self.valor, self.antes = list(grupos), chave, valor, None
 
     def do(self, cena):
         self.antes = [g.ext for g in self.grupos]
         for g in self.grupos:
-            g.ext = {**g.ext, E.CHAVE: {**g.ext[E.CHAVE], "unir": self.ligar}}
+            g.ext = {**g.ext, E.CHAVE: {**g.ext[E.CHAVE], self.chave: self.valor}}
         cena.version += 1
 
     def undo(self, cena):
