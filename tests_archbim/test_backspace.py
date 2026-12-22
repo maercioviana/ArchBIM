@@ -64,7 +64,7 @@ def test_volta_um_ou_mais_pontos_e_continua_dali(tela, tipo):
     _voltar(vp)
     assert f.pontos == [] and vp.active_tool is f
     _voltar(vp)                                              # parado: não desfaz o elemento pronto
-    assert len(_tipos(c, tipo)) == antes + 1
+    assert len(_tipos(c, tipo)) == len(novo)
 
 
 def test_primeiro_apaga_o_numero_digitado(tela):
