@@ -4,13 +4,13 @@ que mostra o que cada medida é. O campo mudado fica marcado até aplicar.
 """
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QLabel, QScrollArea, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout,
+                               QLabel, QLineEdit, QListWidget, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import elementos as E
 from .formulario import NOMES, ROTULOS, campo, campos_de
 from .icones import icone
-from .painel_propriedades import GRUPOS, grupo_de
+from .painel_propriedades import GRUPOS, PERSONALIZADO, grupo_de, item_igual, itens_do_tipo
 
 MUDADO = "background: #fff3b0;"
 _TRACO, _COTA, _REF = QColor("#37474f"), QColor("#1565c0"), QColor("#c62828")
@@ -114,26 +114,6 @@ class Desenho(QWidget):
         p.drawText(QRectF(14, y - 20, 300, 16), Qt.AlignLeft,
                    f"plano {v.get('plano', 'topo')}, nível {v.get('nivel') or 0:+.2f} m")
 
-    def _vao(self, p, v, porta):
-        self._titulo(p, ("Porta" if porta else "Janela") + " vista de frente")
-        w, h, pe = v.get("largura") or 0.8, v.get("altura") or 2.1, v.get("peitoril") or 0.0
-        chao, topo = self.height() - 26, 30
-        escala = (chao - topo) / max(h + pe + 0.3, 2.6)
-        p.setPen(QPen(_TRACO, 1))
-        p.drawLine(QPointF(10, chao), QPointF(self.width() - 10, chao))
-        r = QRectF(self.width() / 2 - w * escala / 2, chao - (pe + h) * escala, w * escala, h * escala)
-        self._caixa(p, r, "#bbdefb" if not porta else "#d7b98e")
-        self._cota(p, r.topLeft(), r.topRight(), f"largura {w:.2f} m", -14)
-        self._cota(p, r.bottomRight(), r.topRight(), f"altura {h:.2f} m", 16)
-        if pe:
-            self._cota(p, QPointF(r.left(), chao), r.bottomLeft(), f"peitoril {pe:.2f} m", 14)
-
-    def _porta(self, p, v):
-        self._vao(p, v, True)
-
-    def _janela(self, p, v):
-        self._vao(p, v, False)
-
     def _pilar(self, p, v):
         self._titulo(p, f"Pilar em planta (seção {v.get('secao', 'retangular')}), altura {_m(v.get('altura'))}")
         b, d = v.get("largura") or 0.2, v.get("profundidade") or 0.3
@@ -153,6 +133,205 @@ class Desenho(QWidget):
         self._cota(p, r.bottomRight(), r.topRight(), f"profundidade {d:.2f} m", 14)
 
 
+# organização das configurações de porta e janela nos programas BIM: um painel de posição com a vista prévia,
+# um de configurações com páginas em árvore (setas para passar) e um de identidade
+POSICAO_VAO = ("largura", "altura", "peitoril")
+PAGINAS_VAO = {
+    "porta": (("Porta e abertura", "Marco e folha", ("batente", "espessura_folha")),
+              ("Porta e abertura", "Tipo de folha", ("folhas", "visor", "bandeira", "puxador")),
+              ("Porta e abertura", "Tipo e ângulo de abertura", ("abertura", "sentido", "graus")),
+              ("Acessórios", "Guarnição", ("guarnicao",))),
+    "janela": (("Janela e abertura", "Caixilho e folhas", ("batente", "folhas", "travessas")),
+               ("Janela e abertura", "Tipo e ângulo de abertura", ("esquadria", "sentido", "graus")),
+               ("Acessórios", "Peitoril e pingadeira", ("pingadeira",)),
+               ("Acessórios", "Guarnição", ("guarnicao",)))}
+
+
+class VistasVao(QWidget):
+    """Planta, vista de frente e corte da porta ou janela, com as medidas atuais e as linhas de abertura."""
+
+    def __init__(self, tipo, ler):
+        super().__init__()
+        self.tipo, self.ler = tipo, ler
+        self.setMinimumHeight(220)
+
+    def paintEvent(self, _evento):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#fafafa"))
+        v = {**E.TIPOS[self.tipo][3], **{k: x for k, x in self.ler().items() if x is not None}}
+        larg = self.width() / 3
+        for i, (titulo, fn) in enumerate((("Planta", self._planta), ("Vista de frente", self._frente),
+                                          ("Corte", self._corte))):
+            r = QRectF(i * larg + 6, 22, larg - 12, self.height() - 30)
+            p.setPen(QPen(QColor("#cfd8dc"), 1))
+            p.drawRect(r)
+            p.setPen(_TRACO)
+            p.drawText(QRectF(r.left(), 4, r.width(), 16), Qt.AlignHCenter, titulo)
+            p.save()
+            p.setClipRect(r)
+            fn(p, r.adjusted(8, 8, -8, -8), v)
+            p.restore()
+        p.end()
+
+    @staticmethod
+    def _modelo(v):
+        return v.get("abertura") or v.get("esquadria") or ""
+
+    def _planta(self, p, r, v):
+        w, folhas, modelo = v["largura"], max(1, int(v.get("folhas") or 1)), self._modelo(v)
+        k = r.width() / (w + 0.8)
+        esp = max(0.15 * k, 8)
+        y0, x0 = r.top() + r.height() * (0.62 if self.tipo == "porta" else 0.45), r.center().x() - w * k / 2
+        x1 = x0 + w * k
+        p.setPen(QPen(_TRACO, 1.2))
+        p.setBrush(QColor("#d7ccc8"))
+        p.drawRect(QRectF(r.left(), y0, x0 - r.left(), esp))
+        p.drawRect(QRectF(x1, y0, r.right() - x1, esp))
+        p.setBrush(Qt.NoBrush)
+        q = max((v.get("batente") or 0.04) * k, 2)
+        p.drawRect(QRectF(x0, y0, q, esp))
+        p.drawRect(QRectF(x1 - q, y0, q, esp))
+        vao = (x1 - x0 - 2 * q) / folhas
+        direita = v.get("sentido") == "direita"
+        p.setPen(QPen(_REF, 1.4))
+        for i in range(folhas):
+            a, b = x0 + q + i * vao, x0 + q + (i + 1) * vao
+            if modelo in ("de correr",):
+                y = y0 + esp * (0.35 if i % 2 else 0.65)
+                p.drawLine(QPointF(a, y), QPointF(b + (vao * 0.15 if i % 2 == 0 and i + 1 < folhas else 0), y))
+                seta = 1 if (i % 2 == 0) != direita else -1
+                m = QPointF((a + b) / 2, y0 - 6)
+                p.drawLine(m - QPointF(8 * seta, 0), m + QPointF(8 * seta, 0))
+                p.drawLine(m + QPointF(8 * seta, 0), m + QPointF(4 * seta, -3))
+            elif modelo in ("de abrir", "maxim-ar"):
+                na_direita = direita if folhas == 1 else i >= folhas / 2
+                eixo, livre = (b, a) if na_direita else (a, b)
+                raio = abs(livre - eixo)
+                p.drawLine(QPointF(eixo, y0), QPointF(eixo, y0 - raio))
+                ret = QRectF(eixo - raio, y0 - raio, 2 * raio, 2 * raio)
+                p.setPen(QPen(_REF, 1, Qt.DashLine))
+                p.drawArc(ret, (0 if not na_direita else 90) * 16, 90 * 16)
+                p.setPen(QPen(_REF, 1.4))
+            elif modelo == "fixa":
+                p.drawLine(QPointF(a, y0 + esp / 2), QPointF(b, y0 + esp / 2))
+        if modelo == "vão livre":
+            p.setPen(QPen(_TRACO, 1, Qt.DashLine))
+            p.drawLine(QPointF(x0, y0), QPointF(x1, y0))
+            p.drawLine(QPointF(x0, y0 + esp), QPointF(x1, y0 + esp))
+        Desenho._cota(p, QPointF(x0, y0 + esp), QPointF(x1, y0 + esp), f"{w:.2f}", 12)
+
+    def _frente(self, p, r, v):
+        w, h, pe = v["largura"], v["altura"], v.get("peitoril") or 0.0
+        folhas, modelo = max(1, int(v.get("folhas") or 1)), self._modelo(v)
+        k = min(r.width() / (w + 0.9), r.height() / (h + pe + 0.3))
+        chao = r.bottom() - 4
+        x0 = r.center().x() - w * k / 2
+        caixa = QRectF(x0, chao - (pe + h) * k, w * k, h * k)
+        p.setPen(QPen(_TRACO, 1))
+        p.drawLine(QPointF(r.left(), chao), QPointF(r.right(), chao))
+        g = (v.get("guarnicao") or 0) * k
+        if g:
+            p.setPen(QPen(_TRACO, 0.8, Qt.DotLine))
+            p.drawRect(caixa.adjusted(-g, -g, g, 0 if self.tipo == "porta" else g))
+        Desenho._caixa(p, caixa, "#d7b98e" if self.tipo == "porta" else "#bbdefb")
+        q = max((v.get("batente") or 0.04) * k, 2)
+        dentro = caixa.adjusted(q, q, -q, 0 if self.tipo == "porta" else -q)
+        ban = (v.get("bandeira") or 0) * k
+        if ban:
+            p.setBrush(QColor("#bbdefb"))
+            p.drawRect(QRectF(dentro.left(), dentro.top(), dentro.width(), ban))
+            p.setBrush(Qt.NoBrush)
+            dentro.setTop(dentro.top() + ban + q)
+        vao = dentro.width() / folhas
+        direita = v.get("sentido") == "direita"
+        for i in range(folhas):
+            f = QRectF(dentro.left() + i * vao, dentro.top(), vao, dentro.height())
+            p.setPen(QPen(_TRACO, 1))
+            p.drawRect(f)
+            if v.get("visor") and self.tipo == "porta":
+                p.setBrush(QColor("#bbdefb"))
+                p.drawRect(f.adjusted(f.width() * 0.3, f.height() * 0.1, -f.width() * 0.3, -f.height() * 0.55))
+                p.setBrush(Qt.NoBrush)
+            for t in range(int(v.get("travessas") or 0)):
+                y = f.top() + f.height() * (t + 1) / (int(v["travessas"]) + 1)
+                p.drawLine(QPointF(f.left(), y), QPointF(f.right(), y))
+            na_direita = direita if folhas == 1 else i >= folhas / 2
+            p.setPen(QPen(_REF, 1, Qt.DashLine))
+            if modelo == "de abrir":                   # linhas de abertura: o bico aponta para a dobradiça
+                bico = QPointF(f.right() if na_direita else f.left(), f.center().y())
+                livre = f.left() if na_direita else f.right()
+                p.drawLine(QPointF(livre, f.top()), bico)
+                p.drawLine(QPointF(livre, f.bottom()), bico)
+            elif modelo == "maxim-ar":
+                p.drawLine(QPointF(f.left(), f.bottom()), QPointF(f.center().x(), f.top()))
+                p.drawLine(QPointF(f.right(), f.bottom()), QPointF(f.center().x(), f.top()))
+            elif modelo == "de correr":
+                s = 1 if (i % 2 == 0) != direita else -1
+                m = f.center()
+                p.drawLine(m - QPointF(10 * s, 0), m + QPointF(10 * s, 0))
+                p.drawLine(m + QPointF(10 * s, 0), m + QPointF(5 * s, -4))
+            if v.get("puxador") and self.tipo == "porta" and modelo != "vão livre":
+                p.setPen(QPen(_TRACO, 2))
+                px = f.left() + 5 if na_direita else f.right() - 5
+                p.drawLine(QPointF(px, chao - 1.0 * k), QPointF(px, chao - 1.12 * k))
+        Desenho._cota(p, caixa.topLeft(), caixa.topRight(), f"{w:.2f}", -10)
+        Desenho._cota(p, caixa.bottomRight(), caixa.topRight(), f"{h:.2f}", 8)
+        if pe:
+            Desenho._cota(p, QPointF(caixa.left(), chao), caixa.bottomLeft(), f"{pe:.2f}", 8)
+
+    def _corte(self, p, r, v):
+        h, pe = v["altura"], v.get("peitoril") or 0.0
+        k = r.height() / (h + pe + 0.5)
+        chao, esp = r.bottom() - 4, max(0.15 * k, 36)            # a parede sai larga para caberem as peças
+        x0 = r.center().x() - esp / 2
+        topo_vao, base_vao = chao - (pe + h) * k, chao - pe * k
+        p.setPen(QPen(_TRACO, 1.2))
+        p.setBrush(QColor("#d7ccc8"))
+        p.drawRect(QRectF(x0, r.top(), esp, topo_vao - r.top()))         # verga
+        if pe:
+            p.drawRect(QRectF(x0, base_vao, esp, chao - base_vao))       # peitoril
+        p.setBrush(Qt.NoBrush)
+        p.drawLine(QPointF(r.left(), chao), QPointF(r.right(), chao))
+        q = max((v.get("batente") or 0.04) * k, 2)
+        p.setBrush(QColor("#a1887f"))
+        p.drawRect(QRectF(x0, topo_vao, esp, q))                          # marco
+        if self.tipo == "janela":
+            p.drawRect(QRectF(x0, base_vao - q, esp, q))
+        p.setBrush(Qt.NoBrush)
+        ef = max((v.get("espessura_folha") or 0.03) * k, 2)
+        p.setPen(QPen(_REF, 1.4))
+        p.drawLine(QPointF(x0 + esp * 0.3, topo_vao + q), QPointF(x0 + esp * 0.3, base_vao - (q if pe else 0)))
+        if self.tipo == "porta":
+            p.drawRect(QRectF(x0 + esp * 0.3, topo_vao + q, ef, base_vao - topo_vao - q))
+        g = (v.get("guarnicao") or 0) * k
+        if g:
+            p.setPen(QPen(_TRACO, 1))
+            for x in (x0 - 3, x0 + esp):
+                p.drawRect(QRectF(x, topo_vao - g, 3, g + q))
+        pin = (v.get("pingadeira") or 0) * k
+        if pin and pe:
+            p.setBrush(QColor("#9e9e9e"))
+            p.drawRect(QRectF(x0 - pin - 3, base_vao, esp + pin + 3, 4))
+            p.setBrush(Qt.NoBrush)
+        p.setPen(_TRACO)
+        p.drawText(QRectF(r.left(), chao - 18, x0 - r.left() - 4, 14), Qt.AlignRight, "fora")
+        p.drawText(QRectF(x0 + esp + 4, chao - 18, 50, 14), Qt.AlignLeft, "dentro")
+
+
+def _por(w, valor):
+    """Põe ``valor`` no campo, do tipo que ele for."""
+    if isinstance(w, QComboBox):
+        i = w.findData(valor)
+        w.setCurrentIndex(i if i >= 0 else w.findText(str(valor)))
+    elif isinstance(w, QCheckBox):
+        w.setChecked(bool(valor))
+    elif isinstance(w, QLineEdit):
+        w.setText(str(valor))
+    elif hasattr(w, "setValue"):
+        w.setValue(valor)
+
+
 class JanelaEdicao(QDialog):
     """Flutua sobre o programa sem roubar o foco; Aplicar muda só os selecionados."""
 
@@ -161,7 +340,7 @@ class JanelaEdicao(QDialog):
         self.casca = casca
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setObjectName("janela_edicao")
-        self.resize(400, 640)
+        self.resize(560, 640)
         self.leitores, self.iniciais, self.widgets, self.chave = {}, {}, {}, None
         self.v = QVBoxLayout(self)
         self.corpo = QWidget()
@@ -186,8 +365,22 @@ class JanelaEdicao(QDialog):
         lay = QVBoxLayout(novo)
         lay.setContentsMargins(0, 0, 0, 0)
         self.leitores, self.iniciais, self.widgets = {}, {}, {}
-        self.desenho = Desenho(tipo, self.valores)
-        lay.addWidget(self.desenho)
+        vao = tipo in E.VAOS
+        if vao:                                            # porta e janela: tipo da biblioteca, vistas e páginas
+            itens = itens_do_tipo(tipo)
+            self.tipo_lib = QComboBox()
+            self.tipo_lib.addItem(PERSONALIZADO)
+            self.tipo_lib.addItems(sorted(itens))
+            self.tipo_lib.setCurrentText(item_igual(tipo, d, itens))
+            self.tipo_lib.textActivated.connect(lambda n, it=itens: self._do_tipo(it.get(n), tipo))
+            linha = QHBoxLayout()
+            linha.addWidget(QLabel("Modelo da biblioteca:"))
+            linha.addWidget(self.tipo_lib, 1)
+            lay.addLayout(linha)
+            self.desenho = VistasVao(tipo, self.valores)
+        else:
+            self.desenho = Desenho(tipo, self.valores)
+            lay.addWidget(self.desenho)
         aviso = QLabel("Os campos mudados ficam em amarelo até Aplicar.")
         aviso.setStyleSheet("color: #666;")
         lay.addWidget(aviso)
@@ -206,19 +399,95 @@ class JanelaEdicao(QDialog):
             self.widgets[chave_] = w
             self.leitores[chave_], self.iniciais[chave_] = ler, ler()
             sinal.connect(lambda *_, k=chave_: self._mudou(k))
-        for g in GRUPOS:
-            if g in caixas:
-                coluna.addWidget(caixas[g][0])
-        coluna.addStretch(1)
-        rolagem = QScrollArea()
-        rolagem.setWidgetResizable(True)
-        rolagem.setWidget(pagina)
-        lay.addWidget(rolagem, 1)
+        if vao:
+            lay.addLayout(self._paineis_vao(tipo, self.desenho), 1)
+        else:
+            for g in GRUPOS:
+                if g in caixas:
+                    coluna.addWidget(caixas[g][0])
+            coluna.addStretch(1)
+            rolagem = QScrollArea()
+            rolagem.setWidgetResizable(True)
+            rolagem.setWidget(pagina)
+            lay.addWidget(rolagem, 1)
         self.v.replaceWidget(self.corpo, novo)
         self.corpo.deleteLater()
         self.corpo = novo
         if not self.isVisible():
             self.show()
+
+    @staticmethod
+    def _painel(titulo, corpo, aberto=True):
+        """Painel com título em barra que abre e fecha com um clique."""
+        from PySide6.QtWidgets import QToolButton
+        caixa = QWidget()
+        v = QVBoxLayout(caixa)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(2)
+        barra = QToolButton(text=titulo.upper(), checkable=True, checked=aberto)
+        barra.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        barra.setArrowType(Qt.DownArrow if aberto else Qt.RightArrow)
+        barra.setStyleSheet("QToolButton{border:none;background:#e3e6e8;font-weight:bold;padding:3px;text-align:left}")
+        barra.setSizePolicy(barra.sizePolicy().horizontalPolicy().Expanding, barra.sizePolicy().verticalPolicy())
+        corpo.setVisible(aberto)
+        barra.toggled.connect(lambda sim: (corpo.setVisible(sim), barra.setArrowType(Qt.DownArrow if sim else Qt.RightArrow)))
+        v.addWidget(barra)
+        v.addWidget(corpo)
+        return caixa
+
+    def _paineis_vao(self, tipo, previa):
+        """Posição (com a prévia), configurações em páginas e identidade, como nos programas BIM."""
+        from PySide6.QtWidgets import QToolButton
+        coluna = QVBoxLayout()
+        pos = QWidget()
+        h = QHBoxLayout(pos)
+        form = QFormLayout()
+        for k in POSICAO_VAO:
+            if k in self.widgets:
+                form.addRow(ROTULOS.get(k, k) + ":", self.widgets[k])
+        h.addLayout(form)
+        h.addWidget(previa, 1)
+        coluna.addWidget(self._painel("Prévia e posição", pos))
+        conf = QWidget()
+        cv = QVBoxLayout(conf)
+        nav = QHBoxLayout()
+        voltar, avancar = QToolButton(arrowType=Qt.LeftArrow), QToolButton(arrowType=Qt.RightArrow)
+        self.paginas, pilha = QComboBox(), QStackedWidget()
+        for grupo, nome, chaves in PAGINAS_VAO[tipo]:
+            pag = QWidget()
+            f = QFormLayout(pag)
+            for k in chaves:
+                if k in self.widgets:
+                    f.addRow(ROTULOS.get(k, k) + ":", self.widgets[k])
+            self.paginas.addItem(f"{grupo} › {nome}")
+            pilha.addWidget(pag)
+        self.paginas.currentIndexChanged.connect(pilha.setCurrentIndex)
+        n = self.paginas.count()
+        voltar.clicked.connect(lambda: self.paginas.setCurrentIndex((self.paginas.currentIndex() - 1) % n))
+        avancar.clicked.connect(lambda: self.paginas.setCurrentIndex((self.paginas.currentIndex() + 1) % n))
+        for w in (voltar, avancar):
+            nav.addWidget(w)
+        nav.addWidget(self.paginas, 1)
+        cv.addLayout(nav)
+        cv.addWidget(pilha)
+        coluna.addWidget(self._painel(f"Configurações da {E.TIPOS[tipo][0].lower()}", conf))
+        usados = set(POSICAO_VAO) | {k for *_x, ks in PAGINAS_VAO[tipo] for k in ks}
+        ident = QWidget()
+        fi = QFormLayout(ident)
+        for k in self.widgets:
+            if k not in usados:
+                fi.addRow(ROTULOS.get(k, k) + ":", self.widgets[k])
+        coluna.addWidget(self._painel("Identidade e propriedades", ident, aberto=False))
+        coluna.addStretch(1)
+        return coluna
+
+    def _do_tipo(self, params, tipo):
+        """Modelo da biblioteca escolhido: os campos recebem as medidas dele (vale ao Aplicar)."""
+        if params is None:
+            return
+        for k, x in {**E.TIPOS[tipo][3], **params}.items():
+            if k in self.widgets and k not in ("nome", "camada", "reforma", "cor"):
+                _por(self.widgets[k], x)
 
     def valores(self):
         return {k: f() for k, f in self.leitores.items()}
