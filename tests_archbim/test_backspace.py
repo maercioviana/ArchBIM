@@ -56,7 +56,10 @@ def test_volta_um_ou_mais_pontos_e_continua_dali(tela, tipo):
     antes = len(_tipos(c, tipo))
     QTest.keyClick(vp, Qt.Key_Return)
     novo = _tipos(c, tipo)
-    assert len(novo) == antes + 1 and len(novo[-1]["pontos"]) == 3
+    if tipo == "parede":                                 # uma parede por trecho
+        assert len(novo) == antes + 2 and all(len(d["pontos"]) == 2 for d in novo[-2:])
+    else:
+        assert len(novo) == antes + 1 and len(novo[-1]["pontos"]) == 3
     _clicar(vp, (0, 0))
     _voltar(vp)
     assert f.pontos == [] and vp.active_tool is f
