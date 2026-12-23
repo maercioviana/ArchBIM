@@ -4,13 +4,15 @@ Programa livre de modelagem BIM e 3D para arquitetura e construção civil, em p
 
 No ArchBIM você desenha a edificação com elementos paramétricos (paredes, lajes, telhados, escadas) e tira do mesmo modelo as plantas, os cortes, as pranchas, o quantitativo, o orçamento e o cronograma da obra.
 
-Versão atual: 0.35.2. O programa está em desenvolvimento; leia os [limites conhecidos](#limites-conhecidos) antes de usar em projeto real.
+Versão atual: 0.40.0. O programa está em desenvolvimento; leia os [limites conhecidos](#limites-conhecidos) antes de usar em projeto real.
 
 ![Estudo de massa sobre terreno com curvas de nível no ArchBIM](docs/archbim/massa-e-terreno.png)
 
 ## O que ele faz
 
 - Modela paredes, lajes, pilares, vigas, portas, janelas, escadas, rampas, guarda-corpos, paredes cortina e treliças, com 215 itens paramétricos na biblioteca.
+- Une as paredes que se encontram, sem linhas no encontro, e mantém cada trecho editável.
+- Chanfra ou arredonda arestas de peças e elementos e cantos de linhas, com raio a partir de 0,5 mm.
 - Monta telhados com tesouras, terças, caibros, ripas e telhas, e gera a lista de madeira e telhas.
 - Cria estudos de massa, terreno com curvas de nível e platôs com volumes de corte e aterro.
 - Gera plantas, plantas de forro, elevações e cortes, com cotas automáticas. As pranchas saem em PDF, com carimbos em modelos ABNT de A0 a A4.
@@ -20,6 +22,10 @@ Versão atual: 0.35.2. O programa está em desenvolvimento; leia os [limites con
 | Estrutura do telhado | Cronograma em Gantt |
 | --- | --- |
 | ![Tesouras, terças, caibros e ripas de um telhado](docs/archbim/telhado-estrutura.png) | ![Cronograma da obra em gráfico de Gantt](docs/archbim/cronograma-gantt.png) |
+
+| Paredes unidas | Chanfro e boleado |
+| --- | --- |
+| ![Paredes que se encontram sem linhas no encontro](docs/archbim/paredes-unidas.png) | ![Pilares com arestas chanfradas e boleadas](docs/archbim/chanfro.png) |
 
 ## Formatos de arquivo
 
@@ -49,7 +55,7 @@ python -m venv .venv
 - O IFC e os quantitativos de paredes compostas, oitões e elementos inclinados ainda não foram conferidos.
 - Consumos e produtividades do orçamento são estimativas. Confira antes de contratar ou comprar.
 - O ArchBIM não faz cálculo estrutural, e as medidas de guarda-corpos e corrimãos não são verificadas por norma.
-- Paredes desenhadas separadamente não se unem sozinhas.
+- O chanfro não é descontado dos quantitativos, e a exportação em IFC de peças chanfradas não foi conferida.
 
 ## Origem e licença
 

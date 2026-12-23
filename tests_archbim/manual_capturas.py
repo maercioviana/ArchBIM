@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from PySide6.QtCore import QEvent, QEventLoop, QPoint, QPointF, QSettings, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QMouseEvent, QVector3D as V  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QMessageBox  # noqa: E402
 
 import main as programa  # noqa: E402
 
@@ -44,6 +44,7 @@ from views.main_window import MainWindow  # noqa: E402
 
 SAIDA.mkdir(parents=True, exist_ok=True)
 w = MainWindow()
+w.setAttribute(Qt.WA_DontShowOnScreen)
 w.resize(1366, 740)
 w.show()
 w.load_extensions()
@@ -124,7 +125,7 @@ def dialogo(nome, abrir, titulo="", antes=None):
         if feito:
             return
         for d in QApplication.topLevelWidgets():
-            if isinstance(d, QDialog) and d.isVisible() and titulo in d.windowTitle():
+            if isinstance(d, QDialog) and d is not c.janela_edicao and d.isVisible() and titulo in d.windowTitle():
                 feito.append(1)
                 if antes:
                     antes(d)
@@ -206,6 +207,27 @@ cena.selection.clear()
 paredes = [g for g, d in E.todos(cena) if d["tipo"] == "parede"]
 cena.selection.add(paredes[0])
 tela("04-barra-edicao")
+
+
+def edicao(nome, g, largura, altura, pagina=None):
+    """Janela flutuante de edição (0.37) do elemento ``g``."""
+    cena.selection.clear()
+    cena.selection.add(g)
+    j = c.janela_edicao
+    j.setAttribute(Qt.WA_DontShowOnScreen)
+    j.mostrar([g])
+    j.resize(largura, altura)
+    if pagina:
+        lista = next(b for b in j.findChildren(QComboBox) if any(pagina in b.itemText(i) for i in range(b.count())))
+        lista.setCurrentIndex(next(i for i in range(lista.count()) if pagina in lista.itemText(i)))
+    esperar(500)
+    j.grab().save(str(SAIDA / (nome + ".png")))
+    j.hide()
+
+
+edicao("31-edicao-parede", paredes[0], 560, 700)
+porta = next(g for g, d in E.todos(cena) if d["tipo"] == "porta")
+edicao("32-edicao-porta", porta, 560, 640, "Vão na parede")
 dialogo("05-todos-parametros", lambda: w.menus_archbim_params() if hasattr(w, "menus_archbim_params") else c.menus["ArchBIM/Todos os parâmetros…"].trigger() if "ArchBIM/Todos os parâmetros…" in c.menus else None, "arâmetros") if False else None
 cena.selection.clear()
 
