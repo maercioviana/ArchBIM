@@ -2360,6 +2360,7 @@ class RenderMixin:
         m = self._groups_preview_transform()
         self._program.setUniformValue(self._loc_mvp, mvp * m)
         self._set_face_lighting(True)
+        self._xray_preview_faces(True)
         n = getattr(self, "_pv_vcol_count", 0)
         if n:
             self._program.setUniformValue(self._loc_use_vcolor, 1)
@@ -2389,6 +2390,7 @@ class RenderMixin:
             self._set_cutout(False)
             self._pv_tex_vao.release()
             self._program.setUniformValue(self._loc_use_tex, 0)
+        self._xray_preview_faces(False)
         self._set_face_lighting(False)
         n = getattr(self, "_pv_edges_count", 0)
         if n:
@@ -3197,6 +3199,16 @@ class RenderMixin:
         self._hover_edges_vbo.release()
         return len(data) // 3
 
+    def _xray_preview_faces(self, on: bool) -> None:
+        """X-ray holds for what a tool drags too: its faces take the style's
+        opacity and write no depth, or the mover hid what was behind it."""
+        style = self._effective_style()
+        if not xray_enabled(style) or base_face_mode(style) == "wireframe":
+            return
+        self._program.setUniformValue1f(
+            self._loc_xray_opacity, style.xray_opacity / 100.0 if on else 1.0)
+        self._gl.glDepthMask(GL_FALSE if on else GL_TRUE)
+
     def _draw_preview_faces(self) -> None:
         """Triangulate and draw the active tool's solid preview faces (if any).
         A face carrying attrs shows its REAL look — painted colour, or its
@@ -3219,6 +3231,7 @@ class RenderMixin:
         # The style's lighting as on the model; the colours of the runs
         # below carry the bake.
         self._set_face_lighting(True, baked_color=True)
+        self._xray_preview_faces(True)
         if data:
             self._preview_faces_vbo.bind()
             raw = data.tobytes()
@@ -3269,6 +3282,7 @@ class RenderMixin:
             self._program.setUniformValue(self._loc_use_tex, 0)
             if opacity < 1.0:
                 self._program.setUniformValue1f(self._loc_opacity, 1.0)
+        self._xray_preview_faces(False)
         self._set_face_lighting(False)
         self._gl.glDisable(GL_POLYGON_OFFSET_FILL)
 
