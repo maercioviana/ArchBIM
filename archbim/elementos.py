@@ -73,7 +73,7 @@ TIPOS = {
         "numero_degraus": 0, "degraus_leque": 0, "patamar_apos": 0, "patamar": 0.0, "lado_curva": "esquerda", "vao_central": 0.10,
         "raio_interno": 0.10, "angulo_total": 360.0, "bocel": 0.0, "espessura_degrau": 0.05,
         "espessura_laje": 0.12, "apoio": "nenhum", "longarina_largura": 0.06, "longarina_altura": 0.20,
-        "elevacao": 0.0}),
+        "acabamento_piso": 0.0, "mostrar_escada": "completa", "elevacao": 0.0}),
     # as medidas do modelo ficam gravadas no elemento, como o perfil do rodapé
     "guarda": ("Guarda-corpo", "IfcRailing", (0.55, 0.57, 0.60), {
         "modelo_guarda": GD.PADRAO,
@@ -98,7 +98,7 @@ ESCOLHAS = {"montagem": ("completo", "volume"), "telha": tuple(T.TELHAS), "telha
             "esquadria": ("de correr", "de abrir", "fixa", "maxim-ar"), "guarnicao_lado": ("frente", "verso", "os dois"),
             "cumeeira": ("automática", "em x", "em y"), "reforma": REFORMA,
             "estrutura": G.ESTRUTURAS, "forma_topo": G.FORMAS_TOPO, "plano": G.PLANOS,
-            "perfil": tuple(G.PERFIS_PAREDE), "degraus": ES.DEGRAUS, "tipo_escada": ES.FORMAS, "apoio": ES.APOIOS, "material": ES.MATERIAIS,
+            "perfil": tuple(G.PERFIS_PAREDE), "degraus": ES.DEGRAUS, "tipo_escada": ES.FORMAS, "apoio": ES.APOIOS, "mostrar_escada": ES.MOSTRAR, "material": ES.MATERIAIS,
             "lado_curva": ("esquerda", "direita"), "uso": GD.USOS, "fechamento": GD.FECHAMENTOS,
             "acabamento": GD.ACABAMENTOS,
             "guarda_corpo": ("nenhum", "esquerdo", "direito", "ambos"), "peca": tuple(O.PECAS)}
@@ -316,6 +316,8 @@ def _biblioteca():
     item("Morphs", "Pirâmide", "morph", altura=2.0, escala_topo=0.0)
     item("Morphs", "Tronco", "morph", altura=2.0, escala_topo=0.5)
     item("Morphs", "Torcido 45°", "morph", altura=3.0, escala_topo=0.8, giro_topo=45.0)
+    for nome, (nos, fechado, proprios) in N.RV.MODELOS.items():
+        item("Revolução", nome.capitalize(), "revolucao", perfil=nos, perfil_fechado=fechado, **proprios)
     for nome, h, a in (("Bloco de 3 andares", 9.0, 3), ("Torre de 10 andares", 30.0, 10), ("Volume único", 6.0, 1)):
         item("Massas", nome, "massa", altura=h, andares=a)
     for mat in ("grama", "areia", "brita", "asfalto", "concreto", "água"):
@@ -885,6 +887,8 @@ def _grupo(d, pecas, camada, matriz):
         cores["vidro"] = (*cores["vidro"][:3], 0.35)
     if d["tipo"] == "luminaria":
         rotulo, cores = f"Luminária {d['modelo_luminaria']}", {k: _rgba(v, None) for k, v in N.LU.CORES_LUZ.items()}
+    if d["tipo"] == "revolucao":
+        classe = N.RV.CLASSES.get(d["classe_rev"], classe)
     if d["tipo"] == "escada":
         cor = ES.CORES.get(d.get("material"), cor)
     escolhida = _rgba(d.get("cor"), None)
@@ -905,6 +909,8 @@ def _grupo(d, pecas, camada, matriz):
         for aresta in malha.edges:
             if sum(id(f) in triangulos for f in aresta.faces) > 1:
                 aresta.soft = True
+    if d["tipo"] == "revolucao" and d["suave"]:
+        N.RV.suavizar(malha, d)
     if d["tipo"] == "parede":                               # a meia-esquadria do canto não é aresta: nada a mostrar
         for aresta in malha.edges:
             f, *outras = aresta.faces

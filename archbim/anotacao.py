@@ -295,15 +295,27 @@ def substituir(cena, historia, de, para):
     """Troca o texto em todas as anotações e textos do projeto; devolve quantos mudaram."""
     if not de:
         raise ValueError("escreva o texto a localizar")
+    return _trocar_textos(cena, historia, lambda t: t.replace(de, para))
+
+
+CAIXAS = {"MAIÚSCULAS": str.upper, "minúsculas": str.lower, "Primeira letra maiúscula": lambda t: t[:1].upper() + t[1:].lower()}
+
+
+def mudar_caixa(cena, historia, caixa, so=None):
+    """Maiúsculas ou minúsculas nas anotações e textos de ``so`` (None = todos); devolve quantos mudaram."""
+    return _trocar_textos(cena, historia, CAIXAS[caixa], so)
+
+
+def _trocar_textos(cena, historia, troca, so=None):
     comandos, n = [], 0
     for g, d in todas(cena):
-        if de in d["texto"]:
-            novo = {**d, "texto": d["texto"].replace(de, para)}
+        if (so is None or g in so) and d["texto"] and troca(d["texto"]) != d["texto"]:
+            novo = {**d, "texto": troca(d["texto"])}
             comandos += [DeleteGroupCommand(g), InsertGroupCommand(E._solido(novo, g.layer, g.xform))]
             n += 1
     for t in cena.text_labels:
-        if de in t.text:
-            comandos.append(EditTextLabelCommand(t, t.text.replace(de, para)))
+        if (so is None or t in so) and troca(t.text) != t.text:
+            comandos.append(EditTextLabelCommand(t, troca(t.text)))
             n += 1
     if comandos:
         E._executar(historia, CompoundCommand(comandos))

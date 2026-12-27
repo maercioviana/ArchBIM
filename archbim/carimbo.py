@@ -130,6 +130,8 @@ def preencher(texto, info):
     """Troca os vínculos do projeto pelo valor das Preferências; os vivos ficam para o compositor."""
     for marcador, chave in DO_PROJETO.items():
         texto = texto.replace("{" + marcador + "}", str(info.get(chave) or ""))
+    for chave, valor in info.items():                       # os campos próprios entram pelo nome
+        texto = texto.replace("{" + chave + "}", str(valor or ""))
     return texto
 
 

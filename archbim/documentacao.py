@@ -21,6 +21,7 @@ from . import elementos as E
 from . import geometria as G
 from . import integracao as IT
 from . import rampa as RP
+from . import revolver as RV
 from .molduras import _volume
 
 # ---- listas -------------------------------------------------------------------------------------------
@@ -94,6 +95,11 @@ LISTAS["Ambientes"] = (("ambiente",),
 LISTAS["Massas"] = (("massa",), [*_BASE, ("Andares", lambda d, g, c: d["andares"]), ("Altura (m)", lambda d, g, c: d["altura"]),
                                  ("Projeção (m²)", lambda d, g, c: _area_poligono(d)), ("Área construída (m²)", lambda d, g, c: d.get("area_m2", 0.0)),
                                  ("Volume (m³)", lambda d, g, c: volume_do_grupo(g))])
+LISTAS["Sólidos de revolução"] = (("revolucao",), [
+    *_BASE, ("Classificação", lambda d, g, c: d["classe_rev"]), ("Corpo", lambda d, g, c: d["corpo_rev"]),
+    ("Diâmetro (m)", lambda d, g, c: RV.medidas(d)[2]), ("Altura (m)", lambda d, g, c: RV.medidas(d)[3]),
+    ("Superfície (m²)", lambda d, g, c: RV.medidas(d)[1]),
+    ("Volume (m³)", lambda d, g, c: volume_do_grupo(g) if d["corpo_rev"] != "superfície" else 0.0)])
 LISTAS["Terreno: corte e aterro"] = (("malha",), [*_BASE, ("Área (m²)", lambda d, g, c: d.get("area_m2", 0.0)),
                                                   ("Platôs", lambda d, g, c: len(d.get("platos") or [])),
                                                   ("Corte (m³)", lambda d, g, c: d.get("corte_m3", 0.0)), ("Aterro (m³)", lambda d, g, c: d.get("aterro_m3", 0.0)),

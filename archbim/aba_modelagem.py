@@ -49,6 +49,7 @@ def grupos(c):
 
     grupos = [
         ("Arestas", [("Chanfrar ou bolear arestas e segmentos", "Chanfrar\nBolear", "chanfrar", c.chanfrar)]),
+        ("Giro", [("Revolver um perfil em torno de um eixo", "Revolver", "revolver", c.revolver)]),
         ("Booleanas vivas", [base(solidos + "União viva", "União\nviva"),
                              base(solidos + "Subtração viva", "Subtração\nviva"),
                              base(solidos + "Interseção viva", "Interseção\nviva"),

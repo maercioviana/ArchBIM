@@ -13122,8 +13122,9 @@ class ComposerWindow(QMainWindow):
                     continue
                 ap, bp = dim.line_points()
                 a2, b2 = pt(ap), pt(bp)
-                for start, end in dim.extension_segments(ap, bp):
-                    out.append(("line", *pt(start), *pt(end)))
+                from archbim.chamadas_cota import no_papel, tracos   # ArchBIM
+                for start, end, chamada in tracos(dim, style, ap, bp):
+                    out.extend(no_papel(pt(start), pt(end), chamada, style.get("color") or (45, 55, 75)))
                 out.append(("line", a2[0], a2[1], b2[0], b2[1]))
                 ang = math.atan2(b2[1] - a2[1], b2[0] - a2[0])
                 ends = style.get("ends", "arrow") or "arrow"

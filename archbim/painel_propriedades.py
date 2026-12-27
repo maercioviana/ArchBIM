@@ -14,7 +14,7 @@ from . import cotas
 from . import documentacao as DOC
 from . import elementos as E
 from . import vista as VT
-from .formulario import ROTULOS, campo, campos_de, extras_de, parametros_de
+from .formulario import ROTULOS, campo, campo_de_busca, campos_de, extras_de, filtrar, parametros_de
 
 PERSONALIZADO = "(personalizado)"
 GRUPOS = ("Restrições", "Dimensões", "Construção", "Materiais e acabamentos", "Identidade", "Dados calculados")
@@ -79,6 +79,8 @@ class Painel(QWidget):
         for c in (self.combo_filtro, self.combo_tipo):
             c.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             v.addWidget(c)
+        self.busca = campo_de_busca(lambda _t: self._procurar())
+        v.addWidget(self.busca)
         self.rolagem = QScrollArea()
         self.rolagem.setWidgetResizable(True)
         self.rolagem.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
@@ -259,6 +261,7 @@ class Painel(QWidget):
         v = QVBoxLayout(pagina)
         v.setContentsMargins(0, 0, 4, 0)
         v.setSpacing(2)
+        self.formas = []
         if calculados:
             linhas = {**linhas, "Dados calculados": [(r, QLabel(str(t))) for r, t in calculados]}
         for assunto in sorted(linhas, key=lambda a: GRUPOS.index(a) if a in GRUPOS else -1):
@@ -288,8 +291,18 @@ class Painel(QWidget):
             self._recolher(assunto, corpo, b, b.isChecked())
             v.addWidget(b)
             v.addWidget(corpo)
+            self.formas.append((b, corpo, f))
         v.addStretch(1)
         self.rolagem.setWidget(pagina)
+        self._procurar()
+
+    def _procurar(self):
+        """Com texto, só os parâmetros achados, mesmo nos assuntos recolhidos."""
+        texto = self.busca.text().strip()
+        for botao, corpo, forma in self.formas:
+            n = filtrar(forma, texto)
+            botao.setVisible(bool(n))
+            corpo.setVisible(bool(n) and (bool(texto) or botao.isChecked()))
 
     def _recolher(self, assunto, corpo, botao, aberto):
         (self.recolhidos.discard if aberto else self.recolhidos.add)(assunto)

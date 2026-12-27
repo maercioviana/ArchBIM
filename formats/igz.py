@@ -1187,6 +1187,7 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
              "offset": [d.offset.x(), d.offset.y(), d.offset.z()],
              **({"label_outside": True} if getattr(d, "label_outside", False) else {}),
              **({"kind": d.kind} if getattr(d, "kind", None) else {}),
+             **({"chamadas": d.chamadas} if getattr(d, "chamadas", None) else {}),   # ArchBIM
              **({"axis": d.axis} if getattr(d, "axis", None) else {}),
              **({"layer": d.layer} if getattr(d, "layer", None) else {}),
              **({"text": d.text} if getattr(d, "text", None) else {})}
@@ -2422,6 +2423,8 @@ def _load_into_inner(scene, path: Path, progress=None,
             QVector3D(*raw["offset"]), layer=raw.get("layer") or None,
             text=raw.get("text") or None, axis=raw.get("axis") or None,
             kind=raw.get("kind"), label_outside=raw.get("label_outside", False))
+        if isinstance(raw.get("chamadas"), dict):       # ArchBIM
+            dim.chamadas = raw["chamadas"]
         dim.bind(scene)         # the vertex at that spot is the one snapped to
         scene.dimensions.append(dim)
     for raw in payload.get("angle_dimensions", []):

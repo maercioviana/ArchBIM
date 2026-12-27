@@ -15,9 +15,10 @@ from core.history import CompoundCommand, MoveGroupCommand
 
 from . import chanfro
 from . import elementos as E
+from . import revolver
 
 TIPOS_OK = ("parede", "laje", "viga", "escada", "rampa", "guarda", "cortina", "membrana", "malha", "morph", "massa",
-            "subregiao", "divisa", "estacionamento", "pilar", "objeto", "luminaria")
+            "subregiao", "divisa", "estacionamento", "pilar", "objeto", "luminaria", "revolucao")
 LADOS = ("esquerda", "direita", "frente", "fundo", "centro em x", "centro em y", "base", "topo")
 #: o que não se copia: o elemento novo ganha identificador e relevo próprios
 _NAO_COPIA = ("id", "tipo", "relevo", "canto")
@@ -65,6 +66,8 @@ def _aplicar(d, f, dang=0.0, dz=0.0, eixo=None):
         novo["ponto"] = list(f(*novo["ponto"][:2]))
     if "angulo" in novo:
         novo["angulo"] = 2 * eixo - novo["angulo"] if eixo is not None else novo["angulo"] + dang
+    if d["tipo"] == "revolucao" and eixo is not None:
+        revolver.espelhar(novo)
     if novo.get("chanfros"):
         novo["chanfros"] = chanfro.soltos(novo, lambda p: (*f(*p[:2]), p[2] + dz))
     novo["z"] = novo["z"] + dz

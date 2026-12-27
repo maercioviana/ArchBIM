@@ -9,6 +9,7 @@ from tools.base import Tool, ToolContext
 
 from . import anotacao as AN
 from . import anotacao_desenho as AD
+from . import chamadas_cota
 from . import elementos as E
 from .ferramentas import PONTOS
 
@@ -246,6 +247,14 @@ def substituir(c):
     _feito(c, f"{n} textos mudados")
 
 
+def mudar_caixa(c):
+    so = [x for x in c.cena.selection if (E.dados(x) or {}).get("tipo") == "anotacao" or x in c.cena.text_labels]
+    r = c._perguntar("Maiúsculas e minúsculas: " + (f"{len(so)} texto(s) selecionado(s)" if so else "todos os textos do projeto"),
+                     [("caixa", "Passar para", list(AN.CAIXAS))])
+    if r is not None:
+        _feito(c, f"{AN.mudar_caixa(c.cena, c.historia, r['caixa'], so or None)} textos mudados")
+
+
 def mudar_estilo(c):
     """Altura do texto, traço e cor das próximas anotações."""
     p = c.parametros["anotacao"]
@@ -280,14 +289,16 @@ def grupos(c):
             ("Cotas automáticas (planta, elevação ou corte)…", "Auto-\nmáticas", "cotas_auto", c.cotas_automaticas),
             ("Cotar paredes automaticamente", "Paredes", "parede", c.cotar_paredes),
             ("Cotas de ângulo, raio, diâmetro e arco", "Ângulo\ne raio", "angulo", varios("angular", "raio", "diametro", "arco")),
+            ("Linhas de chamada das cotas…", "Linhas de\nchamada", "chamada", lambda: chamadas_cota.abrir(c)),
             um("nivel", "Nível"), ("Coordenada e inclinação", "Ponto", "coordenada", varios("coordenada", "inclinacao"))]),
         ("Texto", [um("texto", "Texto"), um("chamada", "Chamada"),
-                   ("Localizar e substituir texto…", "Localizar", "localizar", lambda: substituir(c))]),
+                   ("Localizar e substituir texto…", "Localizar", "localizar", lambda: substituir(c)),
+                   ("Maiúsculas e minúsculas…", "Maiúsculas", "texto", lambda: mudar_caixa(c))]),
         ("Etiquetas", [um("etiqueta", "Etiqueta"), ("Etiquetar todos…", "Etiquetar\ntodos", "etiquetas", lambda: etiquetar_todos(c)),
                        ("Atualizar etiquetas, níveis e símbolos", "Atualizar", "girar", lambda: atualizar(c))]),
         ("Detalhe", [um("linha", "Linha"),
                      ("Regiões: hachura e máscara", "Região", "hachura", varios("regiao", "mascara")),
-                     ("Isolamento e linha de quebra", "Manta e\nquebra", "isolamento", varios("isolamento", "quebra")),
+                     ("Isolamento e linha de quebra", "Manta e\nquebra", "isolamento", varios("isolamento", "quebra", "quebra_canto", "prego")),
                      um("detalhe", "Detalhe"), um("nuvem", "Nuvem")]),
         ("Símbolos", [
             ("Símbolos", "Símbolos", "norte", [*varios("titulo", "norte", "grafica", "eixo", "seta"),

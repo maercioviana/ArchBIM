@@ -21,6 +21,8 @@ from .regua import UNIDADES
 CHAVE_PREFS = "preferencias"
 PADRAO = {
     "info": {"nome": "", "cliente": "", "endereco": "", "autor": "", "numero": "", "revisao": "A"},
+    "grupos_info": [["Projeto", ["nome", "numero", "endereco"]], ["Cliente", ["cliente"]],
+                    ["Responsável", ["autor", "revisao"]]],
     "unidades": {"comprimento": "m", "casas": 2, "angulo_casas": 1},
     "referencia": {"cota_zero": 0.0, "norte": 0.0},
     "padroes": {},
@@ -45,6 +47,8 @@ def ler(cena) -> dict:
     for bloco, valores in gravado.items():
         if bloco in saida and isinstance(valores, dict):
             saida[bloco].update(valores)
+        elif bloco == "grupos_info" and isinstance(valores, list):
+            saida[bloco] = copy.deepcopy(valores)
     return saida
 
 
@@ -52,10 +56,16 @@ def validar(prefs) -> dict:
     """A cópia limpa das preferências; levanta ValueError se algo não fizer sentido."""
     p = copy.deepcopy(PADRAO)
     for bloco in p:
+        if bloco == "grupos_info":
+            continue
         novo = (prefs or {}).get(bloco, {})
         if not isinstance(novo, dict):
             raise ValueError(f"{bloco}: bloco inválido")
         p[bloco].update(novo)
+    grupos = copy.deepcopy((prefs or {}).get("grupos_info", p["grupos_info"]))
+    if not (isinstance(grupos, list) and all(len(g) == 2 and isinstance(g[0], str) and isinstance(g[1], list) for g in grupos)):
+        raise ValueError("os grupos das informações do projeto estão inválidos")
+    p["grupos_info"] = grupos
     u = p["unidades"]
     if u["comprimento"] not in UNIDADES:
         raise ValueError("unidade de comprimento desconhecida")

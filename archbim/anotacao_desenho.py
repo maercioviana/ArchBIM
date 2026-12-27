@@ -14,7 +14,8 @@ from . import geometria as G
 
 LINHAS = ("contínua", "tracejada", "traço e ponto", "pontilhada")
 _TRACOS = {"tracejada": (3.0, 1.5), "traço e ponto": (8.0, 1.5, 0.6, 1.5), "pontilhada": (0.5, 1.2)}
-MOLDURAS = ("nenhuma", "retângulo", "círculo", "sublinhado")
+MOLDURAS = ("nenhuma", "retângulo", "círculo", "sublinhado", "oval", "hexágono", "hexágono girado", "pontas de 90°",
+            "pontas de 120°", "losango")
 SETAS = ("seta", "ponto", "traço", "nenhuma")
 _FONTE = "Arial"
 #: hachuras oferecidas, no nome de obra; a chave é a da base
@@ -41,6 +42,8 @@ ESPECIES = {
     "nuvem": ("Nuvem de revisão", "nuvem", 2, "clique dois cantos opostos", False),
     "isolamento": ("Isolamento (manta)", "isolamento", 2, "clique o começo e o fim da manta", False),
     "quebra": ("Linha de quebra", "quebra", 2, "clique o começo e o fim da linha", False),
+    "quebra_canto": ("Quebra de canto", "quebra_canto", 3, "clique uma ponta, o canto e a outra ponta", False),
+    "prego": ("Prego ou parafuso", "prego", 2, "clique a cabeça e depois a ponta", False),
     "eixo": ("Eixo com bolinha", "eixo", 2, "clique o lado da bolinha e o outro extremo", False),
     "detalhe": ("Chamada de detalhe", "detalhe", 2, "clique dois cantos da área ampliada", False),
     "titulo": ("Título da vista com escala", "titulo_vista", 1, "clique o lugar do título", False),
@@ -169,6 +172,24 @@ def _em_pe(angulo):
     return angulo
 
 
+def _contorno(moldura, a, b):
+    """(meia largura, pontos) da moldura centrada na origem que envolve o retângulo de meias medidas ``a`` x ``b``."""
+    r3 = math.sqrt(3)
+    if moldura == "oval":
+        w, h = a * math.sqrt(2), b * math.sqrt(2)
+        return w, [(w * math.cos(math.radians(g)), h * math.sin(math.radians(g))) for g in range(0, 360, 6)]
+    if moldura == "hexágono":
+        r = max(2 * b / r3, a + b / r3)
+        return r, [(r * math.cos(math.radians(g)), r * math.sin(math.radians(g))) for g in range(0, 360, 60)]
+    if moldura == "hexágono girado":
+        r = max(2 * a / r3, b + a / r3)
+        return r * r3 / 2, [(r * math.cos(math.radians(g)), r * math.sin(math.radians(g))) for g in range(30, 390, 60)]
+    if moldura == "losango":
+        return 2 * a, [(2 * a, 0), (0, 2 * b), (-2 * a, 0), (0, -2 * b)]
+    w = a + (b if moldura == "pontas de 90°" else b / r3)
+    return w, [(w, 0), (a, b), (-a, b), (-w, 0), (-a, -b), (a, -b)]
+
+
 def _bloco(t, moldura, texto, x, y, para_a_direita=True):
     """O texto com a moldura escolhida, encostado em (x, y) e centrado na altura."""
     h, m = t.h, t.h * 0.6
@@ -180,6 +201,12 @@ def _bloco(t, moldura, texto, x, y, para_a_direita=True):
         r = math.hypot(larg, alto) / 2 + m / 2
         cx = x + r if para_a_direita else x - r
         t.arco(cx, y, r)
+        t.texto(texto, cx, base, "centro")
+        return
+    if moldura in MOLDURAS[4:]:
+        meia, pts = _contorno(moldura, larg / 2 + m, alto / 2 + m)
+        cx = x + meia if para_a_direita else x - meia
+        t.linha([(cx + u, y + v) for u, v in (*pts, pts[0])])
         t.texto(texto, cx, base, "centro")
         return
     t.texto(texto, x0 + folga + larg / 2, base, "centro") if moldura == "retângulo" else t.texto(texto, x0 + folga, base)
@@ -346,6 +373,33 @@ def _quebra(t, _d, a, _texto):
              ((-2, 0), (m - z, 0), (m - z / 2, 2.5 * z), (m + z / 2, -2.5 * z), (m + z, 0), (comp + 2, 0))])
 
 
+def _quebra_canto(t, d, a, texto):
+    """Uma linha de quebra em cada lado do canto, com o zigue-zague no meio do lado."""
+    (cx, cy), pts = a[1], []
+    for (x, y), volta in ((a[0], False), (a[2], True)):
+        comp = math.hypot(cx - x, cy - y)
+        if comp < 1e-6:
+            raise ValueError("os pontos da quebra de canto precisam ser diferentes")
+        ux, uy = (cx - x) / comp, (cy - y) / comp
+        s = -1 if volta else 1                              # os dois ziguezagues viram para o mesmo lado do canto
+        m, z = comp / 2, min(2.0, comp / 6)
+        lado = [(x + ux * p - uy * v * s, y + uy * p + ux * v * s) for p, v in
+                ((-2, 0), (m - z, 0), (m - z / 2, 2.5 * z), (m + z / 2, -2.5 * z), (m + z, 0), (comp, 0))]
+        pts += lado[::-1] if volta else lado
+    t.linha(pts)
+
+
+def _prego(t, _d, a, _texto):
+    comp = math.hypot(*a[1])
+    ux, uy = a[1][0] / comp, a[1][1] / comp
+    r = min(0.6, comp / 12)                                 # meia grossura do corpo, em mm no papel
+
+    def p(s, v):
+        return ux * s - uy * v, uy * s + ux * v
+    t.linha([p(0, -2.5 * r), p(0, 2.5 * r)], esp=max(t.esp * 2, r * 0.6))
+    t.linha([p(0, r), p(comp - 3 * r, r), p(comp, 0), p(comp - 3 * r, -r), p(0, -r)])
+
+
 def _eixo(t, _d, a, texto):
     comp, r = math.hypot(*a[1]), max(t.h * 1.4, t.largura(texto) / 2 + t.h * 0.5)
     t.linha([(0, 0), a[1]], "traço e ponto")
@@ -400,7 +454,7 @@ def _luminaria(t, d, _a, _texto):
 _DESENHAR = {"texto": _texto, "chamada": _chamada, "etiqueta": _chamada, "coordenada": _chamada, "nivel": _nivel,
              "inclinacao": _seta, "seta": _seta, "angular": _angular, "raio": _radial, "diametro": _radial, "arco": _arco,
              "linha": _linha, "regiao": _regiao, "mascara": _regiao, "nuvem": _nuvem, "isolamento": _isolamento,
-             "quebra": _quebra, "eixo": _eixo, "detalhe": _detalhe, "titulo": _titulo, "norte": _norte, "grafica": _grafica,
+             "quebra": _quebra, "quebra_canto": _quebra_canto, "prego": _prego, "eixo": _eixo, "detalhe": _detalhe, "titulo": _titulo, "norte": _norte, "grafica": _grafica,
              "luminaria": _luminaria}
 
 

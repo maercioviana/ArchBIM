@@ -566,10 +566,34 @@ def _estrutura(p):
     return faces + (_degraus_do_leque(p, curva) if curva else [])
 
 
+MOSTRAR = ("completa", "só a estrutura", "só o acabamento")
+
+
+def _separada(p):
+    """(faces da estrutura, faces do acabamento dos pisos): o acabamento ocupa a espessura dele no alto de cada piso."""
+    faces, t = _estrutura(p), p.get("acabamento_piso", 0.0)
+    if not t:
+        return faces, []
+    _n, e = passos(p)
+    if not 0 < t < e:
+        raise ValueError("o acabamento do piso precisa ser mais fino que o espelho")
+    pilar = p.get("raio_interno", 0.10) + 1e-6 if p.get("tipo_escada") == "caracol" else 0.0
+    placas = []
+    for f in faces:
+        z = f[0][2]
+        plana = z > t and all(abs(q[2] - z) < 1e-6 for q in f)
+        if not plana or M._area([q[:2] for q in f]) <= 1e-6 or pilar and all(math.hypot(*q[:2]) <= pilar for q in f):
+            continue                                        # só o que se pisa: virado para cima, fora o topo do pilar
+        baixo = [(q[0], q[1], z - t) for q in f]
+        placas += [list(f), baixo[::-1]] + [[baixo[i - 1], baixo[i], f[i], f[i - 1]] for i in range(len(f))]
+    # a estrutura desce a espessura do acabamento sem entrar no chão
+    return [[(q[0], q[1], max(q[2] - t, min(q[2], 0.0))) for q in f] for f in faces], placas
+
+
 def quantitativo(p):
     """(degraus, volume do material em m³, área de pisos e patamares em m²)."""
     n, _e = passos(p)
-    volume = M._volume(_estrutura(p))
+    volume = M._volume(_separada(p)[0])
     if p.get("tipo_escada") == "caracol":
         r, fora, passo, n, _e = _raios(p)
         area = n * abs(passo) / 2 * (fora ** 2 - r ** 2)
@@ -589,8 +613,15 @@ def quantitativo(p):
 def pecas(p):
     """[(faces, cor)] da escada e do guarda-corpo dela."""
     mundo = _no_mundo(p)
-    faces = _estrutura(p)
-    saida = [([[mundo(q) for q in f] for f in faces], None)]
+    faces, placas = _separada(p)
+    ver = p.get("mostrar_escada", "completa")
+    if ver == "só o acabamento" and not placas:
+        raise ValueError("esta escada não tem acabamento; informe a espessura do acabamento do piso")
+    saida = [([[mundo(q) for q in f] for f in faces], None)] if ver != "só o acabamento" else []
+    if placas and ver != "só a estrutura":
+        saida.append(([[mundo(q) for q in f] for f in placas], (0.86, 0.84, 0.80, 1.0)))
+    if ver != "completa":
+        return saida
     trechos, modelo = guardas_no_mundo(p)
     for pts, pisos, lado in trechos:
         saida += GD.pecas(pts, False, modelo, pisos, lado)

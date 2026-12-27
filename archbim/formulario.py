@@ -2,6 +2,8 @@
 """Campos dos parâmetros: usados na caixa do topo e na janela «Todos os parâmetros»."""
 from __future__ import annotations
 
+import unicodedata
+
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFormLayout, QLineEdit, QScrollArea, QSpinBox, QStyle, QVBoxLayout, QWidget)
@@ -71,9 +73,17 @@ ROTULOS = {
  "tipo_rampa": "Forma", "inclinacao_pct": "Inclinação %", "desnivel_lance": "Desnível de cada lance (0 = NBR 9050)",
     "patamar_rampa": "Comprimento do patamar", "corpo_rampa": "Corpo",
  "quantidade": "Quantidade de vagas (0 = as que cabem)",
+ "acabamento_piso": "Acabamento do piso: espessura (0 = sem)", "mostrar_escada": "Mostrar",
+    "angulo_giro": "Ângulo do giro", "inicio": "Início do giro", "sentido_giro": "Sentido do giro", "subida": "Subida por volta",
+    "escala_final": "Raio no fim do giro", "corpo_rev": "Corpo", "espessura_casca": "Espessura da casca",
+    "lado_casca": "A casca cresce", "tampa_base": "Tampa da base", "tampa_topo": "Tampa do topo",
+    "tampa_inicio": "Tampa no início do giro", "tampa_fim": "Tampa no fim do giro", "gomos": "Gomos (0 = liso)",
+    "fundo_gomo": "Fundo dos gomos", "segmentos": "Facetas por volta", "facetas_arco": "Facetas das curvas do perfil",
+    "perfil_fechado": "Contorno do perfil fechado", "suave": "Superfície lisa", "inclinacao_eixo": "Inclinação do eixo", "classe_rev": "Classificação",
 }
 INTEIROS = {"folhas": (1, 8), "travessas": (0, 8), "numero_degraus": (0, 200), "patamar_apos": (0, 200), "degraus_leque": (0, 20),
-            "barras": (1, 20), "andares": (1, 200), "quantidade": (0, 500), "pcd": (0, 500), "paineis": (2, 40)}
+            "barras": (1, 20), "andares": (1, 200), "quantidade": (0, 500), "pcd": (0, 500), "paineis": (2, 40),
+            "gomos": (0, 200), "segmentos": (3, 360), "facetas_arco": (1, 48)}
 #: nome mostrado, quando é diferente do valor gravado
 NOMES = {"referencia": {"eixo": "centralizada", "face esquerda": "externa", "face direita": "interna"},
          "reforma": {"existente": "existente", "demolir": "a demolir", "novo": "novo"}}
@@ -158,11 +168,38 @@ def extras_de(d):
         saida["comprimento"] = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
         z0, z1 = E.G.cotas(d)
         saida["desnivel"] = z1 - z0
-    if d["tipo"] in ("pilar", "objeto", "luminaria"):
+    if d["tipo"] in ("pilar", "objeto", "luminaria", "revolucao"):
         saida["x"], saida["y"] = d["ponto"]
     if d["tipo"] in E.VAOS:
         saida["posicao"], saida["inverter_face"] = d["posicao"], False
     return saida
+
+
+def campo_de_busca(ao_mudar):
+    w = QLineEdit()
+    w.setPlaceholderText("Procurar parâmetro…")
+    w.setClearButtonEnabled(True)
+    w.textChanged.connect(ao_mudar)
+    return w
+
+
+def _simples(texto):
+    """Sem acento e em minúsculas, para «area» achar «Área»."""
+    return "".join(c for c in unicodedata.normalize("NFD", texto.casefold()) if not unicodedata.combining(c))
+
+
+def filtrar(form, texto):
+    """Mostra só as linhas do formulário cujo rótulo tem todas as palavras; devolve quantas ficaram."""
+    palavras, n = _simples(texto).split(), 0
+    for i in range(form.rowCount()):
+        item = form.itemAt(i, QFormLayout.LabelRole)
+        if item is None or item.widget() is None:
+            continue
+        rotulo = _simples(item.widget().text())
+        serve = all(p in rotulo for p in palavras)
+        form.setRowVisible(i, serve)
+        n += serve
+    return n
 
 
 class DialogoParametros(QDialog):
@@ -187,12 +224,14 @@ class DialogoParametros(QDialog):
         rolagem = QScrollArea()
         rolagem.setWidgetResizable(True)
         rolagem.setWidget(pagina)
+        self.busca = campo_de_busca(lambda t: filtrar(form, t))
         botoes = QDialogButtonBox()
         botoes.addButton("Aplicar", QDialogButtonBox.AcceptRole)
         botoes.addButton("Cancelar", QDialogButtonBox.RejectRole)
         botoes.accepted.connect(self.accept)
         botoes.rejected.connect(self.reject)
         v = QVBoxLayout(self)
+        v.addWidget(self.busca)
         v.addWidget(rolagem)
         v.addWidget(botoes)
 

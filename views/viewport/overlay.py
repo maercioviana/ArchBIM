@@ -799,8 +799,9 @@ class OverlayMixin:
             # Lines are hidden where solid geometry sits in front of them, so a
             # dimension reads as part of the model instead of floating over it.
             # Each 3D segment is sampled and only its visible runs are drawn.
-            painter.setPen(QPen(ink, 1.0))
-            for start, end in dim.extension_segments(ap, bp):
+            from archbim.chamadas_cota import caneta, tracos   # ArchBIM: linhas de chamada personalizadas
+            for start, end, chamada in tracos(dim, style, ap, bp):
+                painter.setPen(caneta(chamada, ink))
                 self._draw_occluded_segment(painter, start, end)
             painter.setPen(QPen(ink, 1.5))
             self._draw_occluded_segment(painter, ap, bp)         # dimension line

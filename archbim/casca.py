@@ -65,11 +65,15 @@ from .faixa import Faixa
 from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, campos_de, extras_de, parametros_de
 from .icones import icone, imagem_programa
 from .janela_chanfro import FerramentaChanfro
+from .janela_info import InfoDoProjeto
 from .janela_linha import SegurarClique
+from .janela_revolver import FerramentaRevolver, JanelaRevolver
 from .janela_edicao import JanelaEdicao
+from .localizar import JanelaLocalizar
 from .mapas import Mapas
 from .painel_propriedades import Painel as PainelPropriedades
 from .materiais import DialogoMateriais
+from .tempo import JanelaTempo
 
 CORTE_PLANTA = "Planta ArchBIM"
 CORTE_FORRO = "Forro ArchBIM"
@@ -402,7 +406,8 @@ class Casca:
                 ("puxar", "Empurrar/Puxar", "puxar", "Ferramentas/Empurrar / Puxar"),
                 ("mover", "Mover", "mover", "Ferramentas/Mover"),
                 ("girar", "Rotacionar", "girar", "Ferramentas/Rotacionar"),
-                ("chanfrar", "Chanfrar / Bolear", "chanfrar", self.chanfrar)):
+                ("chanfrar", "Chanfrar / Bolear", "chanfrar", self.chanfrar),
+                ("revolver", "Revolver", "revolver", self.revolver)):
             botao(chave, rotulo, ic, origem)
         secao("Projeto")
         for tipo in MODOS:
@@ -542,6 +547,7 @@ class Casca:
         w.tabifyDockWidget(bib, ref)
         self.propriedades = PainelPropriedades(self)
         self.janela_edicao = JanelaEdicao(self)
+        self.janela_revolver = None                         # montada no primeiro uso
         prop = self._dock("Propriedades", "ab_propriedades", self.propriedades, Qt.RightDockWidgetArea)
         w.tabifyDockWidget(bib, prop)
         prop.raise_()                              # embaixo do navegador, os dois à vista
@@ -896,6 +902,7 @@ class Casca:
                                   ("Ambiente de trabalho…", "Ambiente de\ntrabalho", "ambiente_trabalho",
                                    self.ambiente_de_trabalho),
                                   ("Adicionar pasta de biblioteca…", "Pasta de\nbiblioteca", "pasta", self.adicionar_pasta),
+                                  ("Controle de tempo…", "Controle\nde tempo", "tempo", self.controle_de_tempo),
                                   ("Sobre o ArchBIM", "Sobre", "sobre", self.sobre)])]),
             ("Elementos", [
                 ("Parâmetros", [("Todos os parâmetros…", "Todos os\nparâmetros", "parametros", self.todos_parametros),
@@ -903,6 +910,8 @@ class Casca:
                                 ("Aplicar parâmetros (Ctrl+Alt+clique)", "Aplicar", "aplicar", self.seringa)]),
                 ("Modificar", [("Matriz (copiar em série)…", "Matriz", "matriz", self.abrir_matriz),
                                ("Chanfrar ou bolear arestas e segmentos…", "Chanfrar\nBolear", "chanfrar", self.chanfrar),
+                               ("Revolver um perfil em torno de um eixo…", "Revolver", "revolver", self.revolver),
+                               ("Localizar e selecionar por critérios…", "Localizar e\nselecionar", "localizar", self.localizar),
                                ("Converter em BIM…", "Converter\nem BIM", "converter", self.converter_em_bim),
                                ("Apagar elemento selecionado", "Apagar", "apagar", self.apagar)]),
                 ("Paredes", [("Unir paredes (seleção)", "Unir\nparedes", "juncoes", self.unir_paredes),
@@ -1221,6 +1230,9 @@ class Casca:
     # ---- ferramentas e caixa de informações ------------------------------
     def ferramenta(self, tipo):
         vp = self.janela.viewport
+        if tipo == "revolucao":                             # tem janela e ferramenta próprias
+            self._janela_revolver().carregar(self.parametros[tipo])
+            return self.revolver()
         vp.set_active_tool(FerramentaBIM(tipo, self.janela, self.parametros[tipo]))
         vp.setFocus()
         self.atualizar()
@@ -1281,6 +1293,7 @@ class Casca:
         else:
             self.janela_edicao.chave = None
             self.janela_edicao.hide()
+        self._seguir_revolucao(ativa)
         self._encher_navegador(pavs)
         self.mapas.encher()
         self.propriedades.atualizar()
@@ -2176,15 +2189,9 @@ class Casca:
         prefs = AM.ler(self.cena)
         dialogo = QDialog(self.janela)
         dialogo.setWindowTitle("Preferências do projeto")
-        dialogo.resize(520, 460)
+        dialogo.resize(600, 520)
         abas = QTabWidget()
-        info = QWidget()
-        f1 = QFormLayout(info)
-        campos = {}
-        for chave, rotulo in (("nome", "Projeto"), ("cliente", "Cliente"), ("endereco", "Endereço"), ("autor", "Autor"),
-                              ("numero", "Número do projeto"), ("revisao", "Revisão")):
-            campos[chave] = QLineEdit(prefs["info"][chave])
-            f1.addRow(rotulo, campos[chave])
+        info = InfoDoProjeto(prefs["info"], prefs["grupos_info"])
         abas.addTab(info, "Informações")
         un = QWidget()
         f2 = QFormLayout(un)
@@ -2226,7 +2233,8 @@ class Casca:
         if not dialogo.exec():
             return
         try:
-            novas = {"info": {k: w.text() for k, w in campos.items()},
+            valores, grupos_info = info.ler()
+            novas = {"info": valores, "grupos_info": grupos_info,
                      "unidades": {"comprimento": combo.currentData(), "casas": casas.value(), "angulo_casas": casas_a.value()},
                      "referencia": {"cota_zero": zero.value(), "norte": norte.value()},
                      "padroes": AM.padroes_de_texto(padroes.toPlainText())}
@@ -2425,6 +2433,48 @@ class Casca:
         vp.set_active_tool(FerramentaChanfro(self))
         vp.setFocus()
         self.atualizar()
+
+    def _janela_revolver(self):
+        if self.janela_revolver is None:
+            self.janela_revolver = JanelaRevolver(self)
+        return self.janela_revolver
+
+    def revolver(self, modo=None):
+        """Um perfil que gira em torno de um eixo: abre a janela da ferramenta; ``modo`` = como o elemento nasce."""
+        jan, vp = self._janela_revolver(), self.janela.viewport
+        jan.soltar()
+        jan.marcar_modo(modo or jan.modo())
+        jan.abrir()
+        vp.set_active_tool(FerramentaRevolver(self, jan.modo()))
+        vp.setFocus()
+        self.atualizar()
+
+    def localizar(self):
+        """Elementos por tipo e critérios, para selecionar de uma vez."""
+        velha = getattr(self, "janela_localizar", None)
+        if velha is not None:
+            velha.close()
+        self.janela_localizar = JanelaLocalizar(self)
+        self.janela_localizar.show()
+        return self.janela_localizar
+
+    def controle_de_tempo(self):
+        if getattr(self, "janela_tempo", None) is None:
+            self.janela_tempo = JanelaTempo(self, AM.ler(self.cena)["info"]["nome"])
+        self.janela_tempo.show()
+        self.janela_tempo.raise_()
+        return self.janela_tempo
+
+    def _seguir_revolucao(self, ativa):
+        """A janela Revolver acompanha a seleção: abre com o elemento e fecha sem ele, se a ferramenta não está em uso."""
+        if self.selecionado is not None and E.dados(self.selecionado)["tipo"] == "revolucao":
+            self._janela_revolver().mostrar(self.selecionados)
+        elif self.janela_revolver is not None and self.janela_revolver.isVisible():
+            self.janela_revolver.soltar()
+            if isinstance(ativa, FerramentaRevolver):
+                self.janela_revolver.mostrar_estado()
+            else:
+                self.janela_revolver.hide()
 
     def modificar(self, qual):
         if qual == "matriz":

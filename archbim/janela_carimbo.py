@@ -121,7 +121,9 @@ class DialogoCarimbo(QDialog):
             celulas.addWidget(b)
         celulas.addWidget(QLabel("Inserir vínculo no valor:"))
         self.vinculo = QComboBox()
-        self.vinculo.addItems([r for r, _m in CB.VINCULOS])
+        proprios = [k for k in AM.ler(casca.cena)["info"] if k not in AM.PADRAO["info"]]
+        self.vinculos = [*CB.VINCULOS, *((k, "{" + k + "}") for k in proprios)]
+        self.vinculo.addItems([r for r, _m in self.vinculos])
         celulas.addWidget(self.vinculo)
         b = QPushButton("Inserir")
         b.clicked.connect(self.inserir_vinculo)
@@ -246,7 +248,7 @@ class DialogoCarimbo(QDialog):
             self._celula("imagem", lambda _t: caminho)
 
     def inserir_vinculo(self):
-        marcador = CB.VINCULOS[self.vinculo.currentIndex()][1]
+        marcador = self.vinculos[self.vinculo.currentIndex()][1]
         self._celula("valor", lambda t: (t + " " + marcador).strip())
 
     # ---- modelos -----------------------------------------------------------------------

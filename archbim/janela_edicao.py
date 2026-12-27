@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QLabel, QLineEdit, QListWidget, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import elementos as E
-from .formulario import NOMES, ROTULOS, campo, campos_de
+from .formulario import NOMES, ROTULOS, campo, campo_de_busca, campos_de, filtrar
 from .icones import icone
 from .painel_propriedades import GRUPOS, PERSONALIZADO, grupo_de, item_igual, itens_do_tipo
 
@@ -403,6 +403,8 @@ class JanelaEdicao(QDialog):
         aviso = QLabel("Os campos mudados ficam em amarelo até Aplicar.")
         aviso.setStyleSheet("color: #666;")
         lay.addWidget(aviso)
+        busca = campo_de_busca(self._procurar)
+        lay.addWidget(busca)
         pagina = QWidget()
         coluna = QVBoxLayout(pagina)
         caixas = {}
@@ -418,6 +420,7 @@ class JanelaEdicao(QDialog):
             self.widgets[chave_] = w
             self.leitores[chave_], self.iniciais[chave_] = ler, ler()
             sinal.connect(lambda *_, k=chave_: self._mudou(k))
+        self.caixas = caixas
         if vao:
             lay.addLayout(self._paineis_vao(tipo, self.desenho), 1)
         else:
@@ -472,6 +475,7 @@ class JanelaEdicao(QDialog):
         nav = QHBoxLayout()
         voltar, avancar = QToolButton(arrowType=Qt.LeftArrow), QToolButton(arrowType=Qt.RightArrow)
         self.paginas, pilha = QComboBox(), QStackedWidget()
+        self.pilha = pilha
         for grupo, nome, chaves in PAGINAS_VAO[tipo]:
             pag = QWidget()
             f = QFormLayout(pag)
@@ -499,6 +503,19 @@ class JanelaEdicao(QDialog):
         coluna.addWidget(self._painel("Identidade e propriedades", ident, aberto=False))
         coluna.addStretch(1)
         return coluna
+
+    def _procurar(self, texto):
+        """Só os parâmetros com o texto; nas portas e janelas, abre a página do primeiro achado."""
+        if E.dados(self.casca.selecionado)["tipo"] not in E.VAOS:
+            for caixa, form in self.caixas.values():
+                caixa.setVisible(bool(filtrar(form, texto)))
+            return
+        achou = None
+        for i in range(self.pilha.count()):
+            if filtrar(self.pilha.widget(i).layout(), texto) and achou is None:
+                achou = i
+        if texto and achou is not None:
+            self.paginas.setCurrentIndex(achou)
 
     def _do_tipo(self, params, tipo):
         """Modelo da biblioteca escolhido: os campos recebem as medidas dele (vale ao Aplicar)."""

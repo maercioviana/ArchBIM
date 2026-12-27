@@ -29,6 +29,7 @@ def _cena():
 
 def _ancoras(especie, base):
     pl = {"angular": [(0, 0), (1, 0), (0, 1), (.5, .5)], "arco": [(0, 0), (1, 0), (0, 1)],
+          "quebra_canto": [(0, 0), (2, 0), (2, 1)],
           "regiao": [(0, 0), (2, 0), (2, 1), (0, 1)], "mascara": [(0, 0), (2, 0), (2, 1)]}.get(especie, [(0, 0), (2, 1)])
     return [tuple(d * u + c * v for d, c in zip(*base[:2])) for u, v in pl]
 
