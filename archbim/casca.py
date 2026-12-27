@@ -65,6 +65,7 @@ from .faixa import Faixa
 from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, campos_de, extras_de, parametros_de
 from .icones import icone, imagem_programa
 from .janela_chanfro import FerramentaChanfro
+from .janela_linha import SegurarClique
 from .janela_edicao import JanelaEdicao
 from .mapas import Mapas
 from .painel_propriedades import Painel as PainelPropriedades
@@ -270,6 +271,7 @@ class Casca:
         self.clique_nas_cotas = cotas.CliqueNasCotas(self)
         self.regua = regua.Regua(self)                     # instalados depois: recebem o clique antes
         self.alt_clique = parametros.AltClique(self)
+        self.segurar_clique = SegurarClique(self)
         self.capturado, self.painel3d = None, None
         janela.viewport._archbim_overlay = self._sobre_a_vista
         self.corte_aberto = None                         # uid do último corte aberto ou criado
