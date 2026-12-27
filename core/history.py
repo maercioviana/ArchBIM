@@ -422,7 +422,8 @@ class History:
         feitos = []
         for seguidor, estado in zip(SEGUIDORES, antes):
             try:
-                feito = seguidor.depois(self.scene, estado)
+                feito = (seguidor.depois(self.scene, estado, cmd) if getattr(seguidor, "com_comando", False)
+                         else seguidor.depois(self.scene, estado))
             except Exception as exc:  # noqa: BLE001 - the command itself stands
                 self._log_failure(cmd, exc)
                 continue

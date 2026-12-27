@@ -19,7 +19,7 @@ from shapely.ops import unary_union
 
 from core import history, openings, solids
 from core.group import Group
-from core.mesh import Mesh
+from core.mesh import PAINT_KEYS, Mesh
 
 from . import elementos as E
 from . import geometria as G
@@ -64,7 +64,10 @@ class Parede:
         eixo = G.eixo(d)
         self.pts = [tuple(self.m[:2, :2] @ np.array(p[:2], dtype=float) + self.m[:2, 3]) for p in eixo]
         self.fechada = bool(d.get("fechada"))
+        self.tracado = [tuple(self.m[:2, :2] @ np.array(p[:2], dtype=float) + self.m[:2, 3]) for p in d["pontos"]]
         self.t = d["espessura"]
+        #: a seção em pé: só a parede de perfil complexo não é um retângulo
+        self.perfil = d.get("perfil") if d.get("estrutura") == "perfil complexo" else None
         base = d["z"] + d.get("elevacao", 0.0) + self.m[2, 3]
         alto = max(d["altura"], (d.get("altura_pico") or 0.0) if d.get("forma_topo", "reto") != "reto" else 0.0)
         self.z0, self.z1 = base + min(G.cotas(d)), base + max(G.cotas(d)) + alto
@@ -146,8 +149,11 @@ def _retas_do_canto(a, ka, b, kb):
     """(reta da ponta de ``a``, reta da ponta de ``b``): meia-esquadria, ou a mais alta passando."""
     (p, u), (q, v) = a.ponta(ka), b.ponta(kb)
     ta, tb = a.trechos[0 if ka == 0 else -1], b.trechos[0 if kb == 0 else -1]
-    if not _mesma_altura(a, b):
-        a_passa = (a.z1 - a.z0, a.id) > (b.z1 - b.z0, b.id)
+    # seções diferentes na meia-esquadria deixam dentes: a de perfil complexo passa e a outra morre dentro dela
+    # shortcut: dois perfis complexos diferentes ainda mostram o ressalto de um no outro; resolver com esquadria em 3D
+    secoes = a.perfil != b.perfil or (a.perfil and abs(a.t - b.t) > 1e-4)
+    if secoes or not _mesma_altura(a, b):
+        a_passa = (a.z1 - a.z0, bool(a.perfil), a.t, a.id) > (b.z1 - b.z0, bool(b.perfil), b.t, b.id)
         return _face_de(b, tb, u, longe=a_passa), _face_de(a, ta, v, longe=not a_passa)
     na, nb = (-u[1], u[0]), (v[1], -v[0])
     reta = tuple(_cruzamento(_anda(p, na, s * a.t / 2), u, _anda(q, nb, s * b.t / 2), v) for s in (1, -1))
@@ -167,7 +173,8 @@ def _cabe(p, k, reta):
     return min(anda) > -sobra + 0.005 and max(abs(x) for x in anda) < 8 * p.t
 
 
-def _definir_pontas(todas, viz):
+def _encontros(todas, viz):
+    """([(tipo, a, ponta, b, ponta)] dos cantos, {(a, ponta): [(seno, b, trecho)]} dos tês)."""
     pares, tes = [], {}
     for a in todas.values():
         if a.fechada:
@@ -185,8 +192,10 @@ def _definir_pontas(todas, viz):
                         if (junto < 0 and abs(_cruz(_menos(q, p), u)) < (a.t + b.t) / 2 - 1e-3
                                 and -(a.t + b.t) / 2 <= ao_longo <= FOLGA):
                             cantos.append((0, a.id, ka, b.id, kb))
-                    elif (seno > 0.2 or junto < 0) and abs(_cruz(_menos(p, q), v)) <= b.t / 2 + FOLGA \
-                            and abs(_cruz(_menos(q, p), u)) <= a.t / 2 + FOLGA:
+                    elif (seno > 0.2 or junto < 0) and (
+                            math.dist(a.tracado[-ka], b.tracado[-kb]) <= FOLGA      # desenhadas do mesmo ponto
+                            or (abs(_cruz(_menos(p, q), v)) <= b.t / 2 + FOLGA
+                                and abs(_cruz(_menos(q, p), u)) <= a.t / 2 + FOLGA)):
                         cantos.append((1, a.id, ka, b.id, kb))
                 pares += [c for c in cantos if a.id < b.id]
                 if cantos:
@@ -199,6 +208,11 @@ def _definir_pontas(todas, viz):
                     if (seno > 0.1 and abs(lateral) <= b.t / 2 + FOLGA
                             and -FOLGA <= w[0] * dx + w[1] * dy <= comp + FOLGA):
                         tes.setdefault((a.id, ka), []).append((seno, b.id, trecho))
+    return pares, tes
+
+
+def _definir_pontas(todas, viz):
+    pares, tes = _encontros(todas, viz)
     retas = {}
 
     def em_te(a, ka, b, trecho):
@@ -208,11 +222,18 @@ def _definir_pontas(todas, viz):
         n = _cruz(u, _menos(reta[1], reta[0]))
         falta = _cruz(_menos(reta[0], p), _menos(reta[1], reta[0])) / n
         # a parede mais alta que a outra só cresce até ela; o que passa por cima fica onde foi posto
-        return reta if dentro or falta > 0 else None
+        return (falta, reta) if dentro or falta > 0 else None
+
+    def encostar(ident, k, achados):
+        """Na face de quem recebe a ponta; com duas em linha, na mais funda, e a mais grossa desconta a sobra."""
+        achados = sorted(achados, key=lambda t: (-round(t[0], 6), t[1]))
+        w = G._direcao(*achados[0][2])[:2]
+        em_linha = [t for t in achados if abs(_cruz(w, G._direcao(*t[2])[:2])) < 0.05]
+        servem = [r for r in (em_te(todas[ident], k, todas[outra], trecho) for _s, outra, trecho in em_linha) if r]
+        retas[ident, k] = max(servem, key=lambda r: r[0])[1] if servem else None
 
     for (ident, k), achados in tes.items():
-        _seno, outra, trecho = max(achados, key=lambda t: (round(t[0], 6), t[1]))
-        retas[ident, k] = em_te(todas[ident], k, todas[outra], trecho)
+        encostar(ident, k, achados)
     sobram = []
     for tipo, ia, ka, ib, kb in sorted(pares):
         a, b = todas[ia], todas[ib]
@@ -227,13 +248,15 @@ def _definir_pontas(todas, viz):
             ra, rb = _retas_do_canto(a, ka, b, kb)
         if _cabe(a, ka, ra) and _cabe(b, kb, rb):
             retas[ia, ka], retas[ib, kb] = ra, rb
+    soltas = {}
     for ia, ka, ib, kb in sobram:                         # três paredes no mesmo ponto: a que sobra encosta
         for (x, kx, y, ky) in ((ia, ka, ib, kb), (ib, kb, ia, ka)):
-            if (x, kx) not in retas:
-                a, b = todas[x], todas[y]
-                trecho = b.trechos[0 if ky == 0 else -1]
-                if abs(_cruz(a.ponta(kx)[1], G._direcao(*trecho)[:2])) > 0.1:
-                    retas[x, kx] = em_te(a, kx, b, trecho)
+            trecho = todas[y].trechos[0 if ky == 0 else -1]
+            seno = abs(_cruz(todas[x].ponta(kx)[1], G._direcao(*trecho)[:2]))
+            if (x, kx) not in retas and seno > 0.1:
+                soltas.setdefault((x, kx), []).append((seno, y, trecho))
+    for (ident, k), achados in soltas.items():
+        encostar(ident, k, achados)
     for (ident, k), reta in retas.items():
         if reta is not None and _cabe(todas[ident], k, reta):
             todas[ident].pontas[k] = tuple(tuple(map(float, q)) for q in reta)
@@ -311,7 +334,7 @@ class _Uniao:
                 facas.append(_levar(faces, np.linalg.inv(m)))
         if facas:
             grupo = _descontar(grupo, facas) or grupo
-        self._cortadas[ident] = _no_mundo(grupo.mesh, m)
+        self._cortadas[ident] = _com_area(_no_mundo(grupo.mesh, m))
         return self._cortadas[ident]
 
     def partida(self, ident):
@@ -481,8 +504,8 @@ def _encaixadas(faces, em):
         i = int(perto.argmin())
         return pes[i] if perto[i] < _PERTO else p
 
-    return [(np.array([ajusta(p) for p in f[0]]), [np.array([ajusta(p) for p in h]) for h in f[1]], *f[2:])
-            for f in faces]
+    return _com_area([(np.array([ajusta(p) for p in f[0]]), [np.array([ajusta(p) for p in h]) for h in f[1]], *f[2:])
+                      for f in faces])
 
 
 def _conformes(faces, vizinhas):
@@ -520,11 +543,23 @@ def _conformes(faces, vizinhas):
             saida += [todos[i] for i in no_meio[np.argsort(k[no_meio])]]
         return np.array(saida)
 
-    return [(com_meios(f[0]), [com_meios(h) for h in f[1]], *f[2:]) for f in faces]
+    return _com_area([(com_meios(f[0]), [com_meios(h) for h in f[1]], *f[2:]) for f in faces])
 
 
-def _manter_pintura(velha, nova):
-    """O que foi pintado face a face na malha antiga continua na nova, no mesmo plano."""
+def _com_area(faces):
+    """Sem as lascas que fecharam numa linha (vértices juntados, sobra do corte)."""
+    def vale(anel):
+        return len(anel) > 2 and np.linalg.norm(
+            np.cross(anel - anel[0], np.roll(anel, -1, axis=0) - anel[0]).sum(0)) > 1e-9
+
+    return [(f[0], [h for h in f[1] if vale(h)], *f[2:]) for f in faces if vale(f[0])]
+
+
+def _manter_pintura(velha, nova, longe=False):
+    """O que foi pintado face a face na malha antiga continua na nova, no mesmo plano.
+
+    ``longe``: o elemento mudou de medida, e vale a face de mesma direção no plano mais perto.
+    """
     um = np.eye(4)
     antigas = [_Plano(f) for f in _no_mundo(velha, um) if not f[2].get("junta")]
     for face, dados in zip(nova.faces, _no_mundo(nova, um)):
@@ -533,11 +568,18 @@ def _manter_pintura(velha, nova):
         plano = _Plano(dados)
         x, y = plano.forma.representative_point().coords[0]
         meio = plano.origem + plano.u * x + plano.v * y
-        iguais = [q for q in antigas if q.normal @ plano.normal > 0.9999
-                  and abs((plano.origem - q.origem) @ q.normal) < 1.5 * _PERTO]
+        iguais = [q for q in antigas if q.normal @ plano.normal > 0.9999]
+        afasta = [abs((plano.origem - q.origem) @ q.normal) for q in iguais]
+        limite = 1.5 * _PERTO + (min(afasta, default=0.0) if longe else 0.0)
+        iguais = [q for q, a in zip(iguais, afasta) if a < limite]
         if iguais:
             dona = min(iguais, key=lambda q: q.forma.distance(Point(*q._2d([meio])[0])))
-            face.attrs.update(copy.deepcopy(dona.face[2]))
+            if longe:                                     # só a pintura: o resto é da face que ficou para trás
+                for k in (*PAINT_KEYS, "cor_original"):
+                    face.attrs.pop(k, None)
+                face.attrs.update({k: copy.deepcopy(v) for k, v in dona.face[2].items() if k in PAINT_KEYS or k == "cor_original"})
+            else:
+                face.attrs.update(copy.deepcopy(dona.face[2]))
 
 
 # ---- Depois de cada comando --------------------------------------------------
@@ -590,6 +632,11 @@ class Seguidor:
         chave, todas, encostadas = _estado(cena)
         if not todas:
             return None
+        pontas = _acompanhar(cena, antes, todas, encostadas)
+        if pontas is not None:
+            pontas.do(cena)
+            cena._archbim_juntas = None
+            chave, todas, encostadas = _estado(cena)
         velha, _paredes, eram_vizinhas, telhados = antes
         if telhados != _telhados(cena):
             perto = set(todas)
@@ -600,13 +647,62 @@ class Seguidor:
             for _ in range(2):
                 perto |= {j for i in perto for j in encostadas.get(i, set()) | eram_vizinhas.get(i, set())}
         if not perto:
-            return None
+            return pontas
         comando = _refazer(cena, todas, encostadas, perto)
         if comando is not None:
             comando.do(cena)
             cena._archbim_juntas = None
         _avisar(cena, antes, todas, encostadas)
-        return comando
+        return history.CompoundCommand([pontas, comando]) if pontas is not None and comando is not None else pontas or comando
+
+
+def _aceitas(todas, encostadas):
+    return {i: {j for j in js if j in todas and unem(todas[i].d, todas[j].d)} for i, js in encostadas.items() if i in todas}
+
+
+def _acompanhar(cena, antes, todas, encostadas):
+    """A parede trocou de espessura ou de lado: quem estava unido a ela e ficou solto leva a ponta até o eixo novo."""
+    _chave, velhas, eram, _t = antes
+    mudadas = {i for i, p in todas.items() if i in velhas and p.d["pontos"] == velhas[i].d["pontos"]
+               and (p.t, p.d.get("referencia")) != (velhas[i].t, velhas[i].d.get("referencia"))}
+    if not mudadas:
+        return None
+    pares, tes = _encontros(velhas, _aceitas(velhas, eram))
+    pares_novos, tes_novos = _encontros(todas, _aceitas(todas, encostadas))
+    ligadas = {(a, ka, b) for _t, a, ka, b, _kb in pares_novos} | {(b, kb, a) for _t, a, _ka, b, kb in pares_novos}
+    tocam = ligadas | {(a, ka, b) for (a, ka), achados in tes_novos.items() for _s, b, _trecho in achados}
+    soltas = {}
+    for tipo, a, ka, b, kb in pares:
+        if tipo and {a, b} & mudadas and a in todas and b in todas and (a, ka, b) not in ligadas:
+            soltas[a, ka], soltas[b, kb] = (b, 0 if kb == 0 else -1), (a, 0 if ka == 0 else -1)
+    for (a, ka), achados in tes.items():
+        for _s, b, trecho in achados:
+            if b in mudadas and a in todas and (a, ka, b) not in tocam:
+                soltas.setdefault((a, ka), (b, velhas[b].trechos.index(trecho)))
+    novos, recuos = {}, {}
+    for (a, ka), (b, n) in soltas.items():
+        p, q = todas[a], todas[b]
+        (x, u), trecho = p.ponta(ka), q.trechos[n]
+        v = G._direcao(*trecho)[:2]
+        if unem(p.d, q.d) and abs(_cruz(u, v)) > 0.1:
+            k = _cruz(_menos(trecho[0], x), v) / _cruz(u, v)
+            if -math.dist(*p.trechos[-ka]) / 2 < k < 2 * (p.t + q.t + velhas[b].t):
+                d = novos.setdefault(a, copy.deepcopy(p.d))
+                w = np.linalg.inv(p.m)[:2, :2] @ np.array(u) * k
+                ponto = d["pontos"][-ka]
+                d["pontos"][-ka] = [float(ponto[0] + w[0]), float(ponto[1] + w[1]), *ponto[2:]]
+                if ka == 0:
+                    recuos[a] = k                         # os vãos contam do início: ficam onde estão
+    if not novos:
+        return None
+    exts = []
+    for g, d in E.todos(cena):
+        novo = novos.get(d["id"])
+        if d.get("parede") in recuos and d.get("segmento") == 0:
+            novo = {**copy.deepcopy(d), "posicao": d["posicao"] + recuos[d["parede"]]}
+        if novo:
+            exts.append((g, copy.deepcopy(g.ext), {**copy.deepcopy(g.ext), E.CHAVE: novo}))
+    return RefazerParedes([], exts)
 
 
 def _telhados(cena):
@@ -619,7 +715,7 @@ def _na_ordem(cena, todas):
 
 
 def _refazer(cena, todas, encostadas, perto):
-    viz = {i: {j for j in js if unem(todas[i].d, todas[j].d)} for i, js in encostadas.items()}
+    viz = _aceitas(todas, encostadas)
     for p in todas.values():
         p.pontas = {}
     _definir_pontas(todas, viz)

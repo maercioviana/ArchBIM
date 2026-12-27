@@ -333,8 +333,9 @@ class Painel(QWidget):
         outros = [E.dados(g)["id"] for g in c.cena.selection if E.dados(g) and g not in self.grupos]
         soltos = [g for g in c.cena.selection if not E.dados(g)]
         c.selecionados = list(self.grupos)
-        for p in passos:
-            c._editar_selecionados(p)
+        with E.um_passo(c.historia):
+            for p in passos:
+                c._editar_selecionados(p)
         for g in [*(E.por_id(c.cena, i) for i in outros), *soltos]:
             if g is not None:
                 c.cena.selection.add(g)

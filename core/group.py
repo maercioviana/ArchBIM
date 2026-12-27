@@ -829,6 +829,8 @@ def translated_attrs(attrs, delta) -> dict:
 
 #: chamados com cada cópia pronta (programas que guardam identidade no ``ext`` renovam-na aqui)
 COPY_HOOKS = []
+#: f(cena, grupos) -> outros grupos que o Copiar e o Recortar levam junto
+COPY_COMPANIONS = []
 
 
 def copy_group(group, delta=None, _in_definition=False):

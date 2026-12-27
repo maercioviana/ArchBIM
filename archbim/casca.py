@@ -164,6 +164,8 @@ def mudancas_do_item(tipo, params):
     """
     chaves = {k for _c, _n, t, p in E.BIBLIOTECA if t == tipo for k in p}
     padrao = parametros_de(tipo)
+    if padrao.get("estrutura"):                       # a composta manda na espessura: o tipo simples a desfaz
+        chaves.add("estrutura")
     novo = {**{k: padrao[k] for k in chaves if padrao.get(k) is not None}, **params}
     return {k: v for k, v in novo.items() if k not in ("metodo", "fechada")}
 
@@ -1242,6 +1244,19 @@ class Casca:
         achados = [g for g in self.cena.selection if E.dados(g)]
         return achados if len({E.dados(g)["tipo"] for g in achados}) == 1 else []
 
+    def _reaver_selecao(self):
+        """Desfazer troca o elemento editado pelo de antes: a seleção passa para ele em vez de se perder."""
+        cena = self.cena
+        vivos = {id(g) for g in cena.groups}
+        if getattr(self, "_cena_escolhida", None) is cena:
+            sumidos = [i for g, i in self._escolhidos if id(g) not in vivos]
+            if sumidos:
+                for g, d in E.todos(cena):
+                    if d["id"] in sumidos and not g.hidden:
+                        cena.selection.add(g)
+        self._cena_escolhida = cena
+        self._escolhidos = [(g, E.dados(g)["id"]) for g in cena.selection if hasattr(g, "ext") and E.dados(g)]
+
     def _duas_linhas(self):
         """A base rearruma as barras depois de montar a janela; as duas de baixo ficam em linhas próprias."""
         a, b = self.barra_rapidas, self.barra_auxilios
@@ -1254,6 +1269,7 @@ class Casca:
             self.janela.viewport.update()
         ativa = self.janela.viewport.active_tool
         tipo = ativa.tipo if isinstance(ativa, FerramentaBIM) else None
+        self._reaver_selecao()
         self.selecionados = [] if tipo else self._selecao()
         self.selecionado = self.selecionados[0] if self.selecionados else None
         pavs = E.projeto(self.cena)
@@ -1644,10 +1660,11 @@ class Casca:
         ref = self.ref_cota
         if self.tipo_info == "parede" and not (mudancas or pedidos):
             mudancas = lambda _g: {}                      # sem mudança, refaz a parede e os vãos dela
-        self._editar_selecionados(mudancas)
-        for qual, valor in pedidos.items():               # a base antes do topo
-            self._editar_selecionados(lambda g, q=qual, v=valor: cotas.mudanca(
-                g, q, v + (cotas.piso(self.cena, g) if ref == "pavimento" else 0.0)))
+        with E.um_passo(self.historia):
+            self._editar_selecionados(mudancas)
+            for qual, valor in pedidos.items():           # a base antes do topo
+                self._editar_selecionados(lambda g, q=qual, v=valor: cotas.mudanca(
+                    g, q, v + (cotas.piso(self.cena, g) if ref == "pavimento" else 0.0)))
 
     def _campos_de_cota(self, h):
         """Base e topo do elemento, ao zero do projeto ou ao piso do pavimento."""
@@ -1804,12 +1821,14 @@ class Casca:
     def levantar_paredes(self, paredes, dz):
         """Soma ``dz`` à altura de cada parede (Empurrar/Puxar); devolve os erros."""
         novas, erros = [], []
-        for g in paredes:
-            g = E.atual(self.cena, g) or g
-            try:
-                novas.append(E.editar(self.cena, self.historia, g, altura=round(E.dados(g)["altura"] + dz, 3)))
-            except ValueError as erro:
-                erros.append(f"{g.name}: {erro}")
+        with E.um_passo(self.historia):
+            for g in paredes:
+                g = E.atual(self.cena, g) or g
+                try:
+                    novas.append(E.editar(self.cena, self.historia, g, altura=round(E.dados(g)["altura"] + dz, 3)))
+                except ValueError as erro:
+                    novas.append(g)
+                    erros.append(f"{g.name}: {erro}")
         self.cena.selection.clear()
         for g in novas:
             self.cena.selection.add(g)
@@ -1823,14 +1842,18 @@ class Casca:
         if not (self.selecionados and mudancas):
             return
         novos, erros = [], []
-        for g in list(self.selecionados):
-            g = E.atual(self.cena, g) or g
-            try:
-                novos.append(E.editar(self.cena, self.historia, g,
-                                      **(mudancas(g) if callable(mudancas) else mudancas)))
-            except ValueError as erro:
-                novos.append(g)
-                erros.append(f"{g.name}: {erro}")
+        with E.um_passo(self.historia):
+            for g in list(self.selecionados):
+                g = E.atual(self.cena, g) or g
+                try:
+                    novos.append(E.editar(self.cena, self.historia, g,
+                                          **(mudancas(g) if callable(mudancas) else mudancas)))
+                except ValueError as erro:
+                    novos.append(g)
+                    erros.append(f"{g.name}: {erro}")
+        if len(erros) == len(novos):                      # nada mudou: o que foi digitado fica nos campos
+            self._avisar("Não foi possível aplicar:\n" + "\n".join(erros[:8]))
+            return
         self.cena.selection.clear()
         for g in novos:
             self.cena.selection.add(g)
@@ -1944,10 +1967,11 @@ class Casca:
         if not escolhidos:
             self.janela.viewport.flash_status("Selecione um elemento do ArchBIM", 4000)
             return
-        for g in escolhidos:
-            g = E.atual(self.cena, g)               # a parede apagada já pode ter levado o vão
-            if g is not None:
-                E.apagar(self.cena, self.historia, g)
+        with E.um_passo(self.historia):
+            for g in escolhidos:
+                g = E.atual(self.cena, g)           # a parede apagada já pode ter levado o vão
+                if g is not None:
+                    E.apagar(self.cena, self.historia, g)
         self.cena.selection.clear()
         self.janela.viewport.update()
         self.atualizar()

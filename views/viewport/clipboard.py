@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import copy
 from PySide6.QtGui import QMatrix4x4, QVector3D
-from core.group import Group, copy_group
+from core.group import COPY_COMPANIONS, Group, copy_group
 from core.mesh import Edge, Face
 from core.history import EraseSelectionCommand
 
@@ -21,6 +21,8 @@ class ClipboardMixin:
         faces = [f for f in self.scene.selection if isinstance(f, Face)]
         edges = [e for e in self.scene.selection if isinstance(e, Edge)]
         groups = [g for g in self.scene.selection if isinstance(g, Group)]
+        for companions in COPY_COMPANIONS:
+            groups += [g for g in companions(self.scene, groups) if g not in groups]
         if not faces and not edges and not groups:
             return False
         # Attrs (colour, texture, layer, BIM tag) travel with each face — a

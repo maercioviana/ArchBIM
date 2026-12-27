@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDou
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea,
                                QSpinBox, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
-from core.history import CompoundCommand
 from core.mesh import Edge, Face
 from tools.base import Tool, ToolContext
 
@@ -933,14 +932,13 @@ class JanelaRevolver(QDialog):
         mudancas = {k: copy.deepcopy(self.d[k]) for k in self.mudados if k != "ponto" or len(grupos) == 1}
         novos, falha = [], ""
         antes = len(h.undo_stack)
-        for g in grupos:
-            try:
-                novos.append(E.editar(cena, h, g, **mudancas))
-            except ValueError as erro:
-                novos.append(g)
-                falha = str(erro)
-        if len(h.undo_stack) - antes > 1:                   # vários elementos: um passo só de desfazer
-            h.undo_stack[antes:] = [CompoundCommand(h.undo_stack[antes:])]
+        with E.um_passo(h):
+            for g in grupos:
+                try:
+                    novos.append(E.editar(cena, h, g, **mudancas))
+                except ValueError as erro:
+                    novos.append(g)
+                    falha = str(erro)
         self._ultimo = h.undo_stack[-1] if len(h.undo_stack) > antes else None
         cena.selection.clear()
         for g in novos:

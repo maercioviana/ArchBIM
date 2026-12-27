@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QLabel, QLineEdit, QListWidget, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import elementos as E
-from .formulario import NOMES, ROTULOS, campo, campo_de_busca, campos_de, filtrar
+from .formulario import NOMES, ROTULOS, campo, campo_de_busca, campos_de, extras_de, filtrar
 from .icones import icone
 from .painel_propriedades import GRUPOS, PERSONALIZADO, grupo_de, item_igual, itens_do_tipo
 
@@ -372,8 +372,8 @@ class JanelaEdicao(QDialog):
         self.v.addWidget(botoes)
 
     def mostrar(self, grupos):
-        """Monta para ``grupos`` (todos do mesmo tipo); a janela reaparece a cada nova seleção."""
-        chave = tuple(sorted(E.dados(g)["id"] for g in grupos))
+        """Monta para ``grupos`` (todos do mesmo tipo); refaz quando a seleção ou os dados deles mudam."""
+        chave = tuple(sorted((E.dados(g)["id"], repr(E.dados(g))) for g in grupos))
         d = E.dados(grupos[0])
         if chave == self.chave and self.isVisible():
             return
@@ -408,10 +408,11 @@ class JanelaEdicao(QDialog):
         pagina = QWidget()
         coluna = QVBoxLayout(pagina)
         caixas = {}
-        for chave_, padrao in campos_de(tipo, d).items():
+        medidas = extras_de(d) if len(grupos) == 1 and tipo in ("parede", "viga") else {}
+        for chave_, padrao in {**medidas, **campos_de(tipo, d)}.items():
             if chave_ == "fechada":
                 continue
-            w, ler, sinal = campo(chave_, padrao, d.get(chave_, padrao), tipo)
+            w, ler, sinal = campo(chave_, padrao, medidas.get(chave_, d.get(chave_, padrao)), tipo)
             grupo = grupo_de(chave_)
             if grupo not in caixas:
                 caixa = QGroupBox(grupo, pagina)
@@ -538,5 +539,4 @@ class JanelaEdicao(QDialog):
     def aplicar(self):
         mudancas = self.mudancas()
         if mudancas:
-            self.chave = None                              # refaz com os valores novos
             QTimer.singleShot(0, lambda: self.casca._editar_selecionados(mudancas))

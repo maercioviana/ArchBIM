@@ -8,6 +8,7 @@ ou girar com as ferramentas comuns fica nela e sobrevive à reedição.
 """
 from __future__ import annotations
 
+import contextlib
 import math
 import time
 import uuid
@@ -17,9 +18,9 @@ from PySide6.QtGui import QMatrix4x4, QVector3D, QVector4D
 from core import openings
 from core import group as _grupos
 from core.group import Group
-from core.history import CompoundCommand, DeleteGroupCommand, InsertGroupCommand, SetPluginDataCommand
+from core.history import Command, CompoundCommand, DeleteGroupCommand, InsertGroupCommand, SetPluginDataCommand
 from core.layers import Layer
-from core.mesh import Mesh
+from core.mesh import PAINT_KEYS, Mesh
 
 from . import escadas as ES
 from . import geometria as G
@@ -409,6 +410,40 @@ def _executar(historia, comando):
         raise ValueError(historia.last_rejected or historia.last_error or "o comando falhou")
 
 
+class _Passos(Command):
+    """Comandos já executados, com o que veio atrás de cada um (união, vãos, chanfros), num passo só."""
+
+    def __init__(self, comandos):
+        self.commands = list(comandos)
+
+    def do(self, cena):
+        for c in self.commands:
+            c.do(cena)
+            for f in getattr(c, "_followers", None) or ():
+                f.do(cena)
+
+    def undo(self, cena):
+        for c in reversed(self.commands):
+            for f in reversed(getattr(c, "_followers", None) or ()):
+                f.undo(cena)
+            c.undo(cena)
+
+
+@contextlib.contextmanager
+def um_passo(historia):
+    """Tudo o que for executado dentro do bloco se desfaz de uma vez."""
+    pilha = historia.undo_stack
+    ultimo = pilha[-1] if pilha else None
+    try:
+        yield
+    finally:
+        i = next((k + 1 for k in range(len(pilha) - 1, -1, -1) if pilha[k] is ultimo), 0)
+        if len(pilha) - i > 1:
+            junto = _Passos(pilha[i:])
+            junto._history_mesh = pilha[-1]._history_mesh
+            pilha[i:] = [junto]
+
+
 def novo_pavimento(cena, historia, nome, cota, altura):
     d = projeto(cena)
     nome = nome.strip()
@@ -432,6 +467,9 @@ def ativar_pavimento(cena, historia, indice):
 _LOTE = {"t": 0.0, "ids": {}, "pendentes": []}
 
 
+COPIA_DE = "archbim_copia_de"
+
+
 def _ao_copiar(grupo):
     """Toda cópia de elemento ganha identificador próprio; vãos e janelas de canto copiados junto seguem a cópia.
 
@@ -446,6 +484,8 @@ def _ao_copiar(grupo):
     _LOTE["t"] = agora
     antigo, novo = d["id"], uuid.uuid4().hex[:12]
     d["id"] = _LOTE["ids"][antigo] = novo
+    if d["tipo"] == "parede":
+        grupo.ext[COPIA_DE] = antigo                 # copiada sozinha, as portas vêm atrás (vaos_seguem)
     resto = []
     for dd, chave in _LOTE["pendentes"]:             # vão copiado antes da parede dele
         if dd[chave] == antigo:
@@ -1300,6 +1340,30 @@ def inserir_janela_de_canto(cena, historia, parede, ponto, **extra):
     return a, b
 
 
+#: mudanças que trocam a cor ou a natureza do elemento: o que estava pintado por cima não volta
+_REPINTAM = {"cor", "estrutura", "composicao", "perfil", "peca", "modelo_luminaria", "classe_rev"}
+
+
+def _manter(velho, novo, mudancas=()):
+    """O elemento refeito continua oculto, travado, com o nome, o material, as propriedades IFC e a pintura que tinha."""
+    d, trocou = dados(novo), _REPINTAM & set(mudancas)
+    # o que o filtro de reforma escondeu, ele mesmo decide de novo
+    novo.hidden = velho.hidden and not velho.ext.get("archbim_oculto")
+    for campo in ("locked", "casts_shadows", "receives_shadows"):
+        setattr(novo, campo, getattr(velho, campo))
+    if not trocou:
+        novo.material = velho.material
+    if not (d.get("nome") or "nome" in mudancas or trocou):
+        novo.name = velho.name
+    if isinstance(velho.ifc, dict):
+        novo.ifc = {**novo.ifc, **({k: v for k, v in velho.ifc.items() if not (trocou and k == "class")}), "name": novo.name}
+    if d["tipo"] in ("parede", "laje", "pilar", "viga") and not trocou:
+        de_fabrica = [f.attrs for f in novo.mesh.faces]
+        if any(not any(all(f.attrs.get(k) == a.get(k) for k in PAINT_KEYS) for a in de_fabrica)
+               for f in velho.mesh.faces if not f.attrs.get("junta")):
+            juntas._manter_pintura(velho.mesh, novo.mesh, longe=True)
+
+
 def editar(cena, historia, grupo, **mudancas):
     """Reconstrói o elemento com os parâmetros novos; nada muda se algum for inválido.
 
@@ -1337,6 +1401,7 @@ def editar(cena, historia, grupo, **mudancas):
         matriz = _matriz(grupo)
         mexidos = [r for r in (_retangulo_no_mundo(antigo, matriz), _retangulo_no_mundo(d, matriz)) if r]
         comandos, (novo,) = _reunir(cena, [grupo], [(d, d.get("camada") or grupo.layer, matriz)], mexidos)
+        _manter(grupo, novo, mudancas)
         _camada(cena, novo.layer)
         _executar(historia, CompoundCommand(comandos))
         return novo
@@ -1381,7 +1446,10 @@ def editar(cena, historia, grupo, **mudancas):
             vaos = vaos_de(cena, grupo)
             refeitos = [_vao(novo, dict(dados(v))) for v in vaos]
             _sem_sobreposicao(refeitos)
+            for v, r in zip(vaos, refeitos):
+                _manter(v, r)
             velhos, novos = [*vaos, grupo], [novo, *refeitos]
+    _manter(grupo, novo, mudancas)
     refeitas = (_molduras_refeitas(cena, extras=novos, fora=velhos)
                 if d["tipo"] in VAOS or d["tipo"] == "parede" else [])
     _executar(historia, CompoundCommand([DeleteGroupCommand(g) for g in velhos]
@@ -1403,4 +1471,5 @@ def apagar(cena, historia, grupo):
 
 
 from . import juntas  # noqa: E402,F401  (as paredes se unem depois de cada comando)
+from . import vaos_seguem  # noqa: E402,F401  (e as portas e janelas vão com elas)
 from . import chanfro  # noqa: E402,F401  (e os chanfros voltam depois da união)
