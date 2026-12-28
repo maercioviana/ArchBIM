@@ -123,6 +123,11 @@ class Desenho(QWidget):
         self._caixa(p, r, "#cfd8dc")
         self._cota(p, r.bottomLeft(), r.bottomRight(), f"largura {b:.2f} m", 14)
         self._cota(p, r.bottomRight(), r.topRight(), f"profundidade {d:.2f} m", 14)
+        lx, ly = E.G.ENCAIXES[v.get("encaixe") or "centro"]
+        q = QPointF(r.center().x() + lx * r.width() / 2, r.center().y() - ly * r.height() / 2)
+        p.setPen(QPen(_REF, 2))
+        p.drawLine(q - QPointF(6, 6), q + QPointF(6, 6))
+        p.drawLine(q - QPointF(6, -6), q + QPointF(6, -6))
 
     def _viga(self, p, v):
         self._titulo(p, f"Seção da viga; topo {_m(v.get('topo'))}")

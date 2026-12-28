@@ -14,13 +14,13 @@ from . import cotas
 from . import documentacao as DOC
 from . import elementos as E
 from . import vista as VT
-from .formulario import ROTULOS, campo, campo_cota, campo_de_busca, campos_de, extras_de, filtrar, parametros_de
+from .formulario import ROTULOS, Encaixe, campo, campo_cota, campo_de_busca, campos_de, extras_de, filtrar, parametros_de
 
 PERSONALIZADO = "(personalizado)"
 GRUPOS = ("Restrições", "Dimensões", "Construção", "Materiais e acabamentos", "Identidade", "Dados calculados")
 _RESTRICOES = {"altura", "topo", "base", "teto", "nivel", "elevacao", "peitoril", "referencia", "plano", "lado", "face",
                "posicao", "inverter_face", "x", "y", "desnivel", "angulo", "direcao", "cota_base", "cota_topo", "cota_zero",
-               "recuo", "folga_base", "fixacao"}
+               "recuo", "encaixe", "folga_base", "fixacao"}
 _MATERIAIS = {"material", "acabamento", "telha", "telhas", "composicao", "piso", "acab_parede", "forro", "cor", "camadas"}
 _IDENTIDADE = {"nome", "camada", "reforma", "numero"}
 _DIMENSOES = ("largura", "espessura", "profundidade", "comprimento", "altura", "raio", "vao", "flecha", "inclinacao",
@@ -278,7 +278,9 @@ class Painel(QWidget):
                 if isinstance(w, QLabel):
                     w.setTextInteractionFlags(Qt.TextSelectableByMouse)
                 else:
-                    w.setMinimumWidth(70)
+                    if isinstance(w, Encaixe):
+                        w.setFixedSize(66, 66)
+                    w.setMinimumWidth(66)
                     w.installEventFilter(self)
                     if isinstance(w, QComboBox):
                         w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)

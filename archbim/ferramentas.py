@@ -608,8 +608,8 @@ class FerramentaBIM(Tool):
         if self.metodo in (*FUROS, *PLATOS):
             self._furar(viewport, circulo(a, b) if self.metodo == "furo circular" else retangulo(a, b))
         elif self.metodo == "dois cliques":
-            self._criar(viewport, {"ponto": [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
-                                   "largura": abs(b[0] - a[0]), "profundidade": abs(b[1] - a[1]), "angulo": 0.0})
+            self._criar(viewport, self._pelo_centro({"ponto": [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
+                                                     "largura": abs(b[0] - a[0]), "profundidade": abs(b[1] - a[1]), "angulo": 0.0}))
         elif self.metodo == "rotacionado":
             self._criar(viewport, {"ponto": a, "angulo": math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))})
         elif self.tipo == "telhado":
@@ -710,7 +710,32 @@ class FerramentaBIM(Tool):
         prof = p["largura"] if p["secao"] in G.REDONDAS else p["profundidade"]
         ponto, angulo = E.pilar_alinhado(self.janela.viewport.scene, self.pontos[0], self.metodo.split(": ", 1)[1],
                                          prof, self.alturas[0])
-        return {"ponto": ponto, "angulo": angulo}
+        return self._pelo_centro({"ponto": ponto, "angulo": angulo})
+
+    def _com_padroes(self, **extra):
+        return {**E.TIPOS[self.tipo][3], **{k: v for k, v in self.parametros.items() if v is not None}, **extra}
+
+    def _pelo_centro(self, onde):
+        """Estes métodos dizem onde fica o centro do pilar: o ponto de inserção sai do encaixe escolhido."""
+        dx, dy = G.do_encaixe_ao_centro(self._com_padroes(**onde))
+        return {**onde, "ponto": [onde["ponto"][0] - dx, onde["ponto"][1] - dy]}
+
+    def _contorno_do_pilar(self):
+        """O pilar no cursor antes do clique, com um x no ponto de encaixe."""
+        ponto, p = self.cursor, self._com_padroes()
+        if self.pontos:                                     # rotacionado: o segundo clique dá o ângulo
+            ponto = self.pontos[0]
+            p["angulo"] = math.degrees(math.atan2(self.cursor[1] - ponto[1], self.cursor[0] - ponto[0]))
+        try:
+            contorno, _furo = G._secao(p)
+        except ValueError:
+            return []
+        dx, dy = G.do_encaixe_ao_centro(p)
+        c, s, z = math.cos(math.radians(p["angulo"])), math.sin(math.radians(p["angulo"])), self._cota()
+        pts = [QVector3D(ponto[0] + dx + u * c - v * s, ponto[1] + dy + u * s + v * c, z) for u, v in contorno]
+        x = 0.25 * min(p["largura"], p["profundidade"])
+        return [*zip(pts, pts[1:] + pts[:1]),
+                *((QVector3D(ponto[0] - x, ponto[1] - k * x, z), QVector3D(ponto[0] + x, ponto[1] + k * x, z)) for k in (1, -1))]
 
     def _furar(self, viewport, contorno):
         try:
@@ -797,6 +822,8 @@ class FerramentaBIM(Tool):
         return fmt_len((b - a).length()), (a + b) * 0.5
 
     def rubber_band_lines(self):
+        if self.tipo == "pilar" and self.cursor is not None and self.metodo in (None, "simples", "rotacionado"):
+            return self._contorno_do_pilar()
         if not self.pontos or self.cursor is None:
             return []
         z = self._cota()

@@ -54,7 +54,7 @@ TIPOS = {
         "guarnicao_lado": "frente", "pingadeira": 0.0, "recuo_folha": None}),
     "pilar": ("Pilar", "IfcColumn", (0.72, 0.72, 0.74), {
         "secao": "retangular", "largura": 0.20, "profundidade": 0.30, "altura": None, "angulo": 0.0,
-        "elevacao": 0.0, "alma": 0.0056, "mesa": 0.0085, "chapa": 0.0}),
+        "elevacao": 0.0, "alma": 0.0056, "mesa": 0.0085, "chapa": 0.0, "encaixe": "centro"}),
     "viga": ("Viga", "IfcBeam", (0.66, 0.66, 0.70), {
         "secao": "retangular", "largura": 0.15, "profundidade": 0.40, "topo": None, "alma": 0.0056, "mesa": 0.0085,
         "referencia": "eixo", "estrutura": "básica", "composicao": "laminada 3 lamelas"}),
@@ -98,7 +98,7 @@ COMUNS = {"nome": "", "cor": "", "camada": "", "reforma": "existente"}
 REFORMA = ("existente", "demolir", "novo")
 CORES_VAO = {"batente": (0.93, 0.92, 0.88, 1.0), "folha": (0.55, 0.36, 0.20, 1.0), "vidro": (0.55, 0.75, 0.90, 0.35),
              "ferragem": (0.45, 0.46, 0.48, 1.0), "pedra": (0.72, 0.70, 0.66, 1.0)}
-ESCOLHAS = {"montagem": ("completo", "volume"), "telha": tuple(T.TELHAS), "telhas": T.DESENHOS,
+ESCOLHAS = {"encaixe": tuple(G.ENCAIXES), "montagem": ("completo", "volume"), "telha": tuple(T.TELHAS), "telhas": T.DESENHOS,
             "tesoura": T.TESOURAS, "secao": G.SECOES, "forma": G.TELHADOS, "referencia": G.REFERENCIAS,
             "abertura": ("de abrir", "de correr", "vão livre"), "sentido": ("esquerda", "direita"),
             "esquadria": ("de correr", "de abrir", "fixa", "maxim-ar"), "guarnicao_lado": ("frente", "verso", "os dois"),

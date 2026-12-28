@@ -66,6 +66,9 @@ def _aplicar(d, f, dang=0.0, dz=0.0, eixo=None):
         novo["ponto"] = list(f(*novo["ponto"][:2]))
     if "angulo" in novo:
         novo["angulo"] = 2 * eixo - novo["angulo"] if eixo is not None else novo["angulo"] + dang
+    if novo.get("encaixe") and eixo is not None:            # refletida, a seção troca de lado em Y
+        lx, ly = E.G.ENCAIXES[novo["encaixe"]]
+        novo["encaixe"] = next(n for n, lado in E.G.ENCAIXES.items() if lado == (lx, -ly))
     if d["tipo"] == "revolucao" and eixo is not None:
         revolver.espelhar(novo)
     if novo.get("chanfros"):

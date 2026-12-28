@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 import unicodedata
 
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFormLayout, QLineEdit, QScrollArea, QSpinBox, QStyle, QVBoxLayout, QWidget)
 
@@ -88,6 +89,7 @@ ROTULOS = {
 ROTULOS.update({"mat_" + p: "Material" if p == "corpo" else f"Material: {n}" for p, n in AC.NOMES_PARTE.items()})
 ROTULOS.update(cota_base="Base em relação ao nível 0", cota_topo="Topo em relação ao nível 0",
                cota_zero="Base em relação ao nível 0")
+ROTULOS["encaixe"] = "Encaixe (ponto de inserção)"
 INTEIROS = {"folhas": (1, 8), "travessas": (0, 8), "numero_degraus": (0, 200), "patamar_apos": (0, 200), "degraus_leque": (0, 20),
             "barras": (1, 20), "andares": (1, 200), "quantidade": (0, 500), "pcd": (0, 500), "paineis": (2, 40),
             "gomos": (0, 200), "segmentos": (3, 360), "facetas_arco": (1, 48)}
@@ -116,6 +118,9 @@ def campo(chave, padrao, valor, tipo=None):
             c.addItem(valor, valor)
         c.setCurrentIndex(max(c.findData(valor), 0))
         return c, c.currentData, c.currentIndexChanged
+    if chave == "encaixe":
+        c = Encaixe(valor)
+        return c, c.value, c.mudou
     escolhas = opcoes(chave, tipo)
     if escolhas:
         c = QComboBox()
@@ -156,6 +161,62 @@ def campo(chave, padrao, valor, tipo=None):
         return None if c.specialValueText() and c.value() == c.minimum() else c.value()
 
     return c, ler, c.valueChanged
+
+
+class Encaixe(QWidget):
+    """A seção com os 9 pontos: o clique (ou as setas do teclado) escolhe por onde o pilar se encaixa."""
+
+    mudou = Signal(str)
+
+    def __init__(self, valor=None):
+        super().__init__(objectName="encaixe")
+        self._valor = valor if valor in E.G.ENCAIXES else "centro"
+        self.setFixedSize(34, 34)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setCursor(Qt.PointingHandCursor)
+        self._descrever()
+
+    def _descrever(self):
+        self.setToolTip(f"Encaixe: {self._valor}. Clique num dos 9 pontos ou use as setas")
+        self.setAccessibleName(f"Encaixe do pilar: {self._valor}")
+
+    def value(self):
+        return self._valor
+
+    def setValue(self, valor):
+        if valor in E.G.ENCAIXES and valor != self._valor:
+            self._valor = valor
+            self._descrever()
+            self.update()
+            self.mudou.emit(valor)
+
+    def _ponto(self, lado):
+        passo = (self.width() - 10) / 2
+        return QPointF(5 + (lado[0] + 1) * passo, 5 + (1 - lado[1]) * passo)
+
+    def mousePressEvent(self, ev):
+        self.setValue(min(E.G.ENCAIXES, key=lambda n: (self._ponto(E.G.ENCAIXES[n]) - ev.position()).manhattanLength()))
+
+    def keyPressEvent(self, ev):
+        passo = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, 1), Qt.Key_Down: (0, -1)}.get(ev.key())
+        if passo is None:
+            super().keyPressEvent(ev)
+            return
+        novo = tuple(max(-1, min(1, a + b)) for a, b in zip(E.G.ENCAIXES[self._valor], passo))
+        self.setValue(next(n for n, lado in E.G.ENCAIXES.items() if lado == novo))
+
+    def paintEvent(self, _ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor("#1565c0" if self.hasFocus() else "#78909c"), 1.2))
+        p.setBrush(QColor("#eceff1"))
+        p.drawRect(QRectF(self._ponto((-1, 1)), self._ponto((1, -1))))
+        for nome, lado in E.G.ENCAIXES.items():
+            aceso = nome == self._valor
+            p.setPen(Qt.NoPen if aceso else QPen(QColor("#546e7a"), 1))
+            p.setBrush(QColor("#c62828" if aceso else "#ffffff"))
+            r = 4.5 if aceso else 2.5
+            p.drawEllipse(self._ponto(lado), r, r)
 
 
 class _Cota(QDoubleSpinBox):

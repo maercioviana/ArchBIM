@@ -89,7 +89,7 @@ BARRA = {"parede": ("referencia", "estrutura", "composicao", "perfil", "espessur
                     "altura_pico", "elevacao"),
          "laje": ("plano", "estrutura", "composicao", "espessura", "nivel"),
          "viga": ("referencia", "estrutura", "composicao", "secao", "largura", "profundidade", "topo"),
-         "pilar": ("secao", "largura", "profundidade", "altura", "angulo")}
+         "pilar": ("encaixe", "secao", "largura", "profundidade", "altura", "angulo")}
 #: método geométrico da parede -> ícone
 ICONES_METODO = {"poligonal": "metodo_poligonal", "reta": "metodo_reta", "retangular": "metodo_retangular",
                  "retangular rotacionado": "metodo_retangular_rotacionado", "curva: centro e raio": "metodo_centro",

@@ -43,7 +43,7 @@ def _da_parede(cena, g, d):
     pilares = 0
     for gp, dp in E.todos(cena):
         if dp["tipo"] == "pilar":
-            c = inv.map(E._matriz(gp).map(E.QVector3D(*dp["ponto"][:2], dp.get("z", 0.0))))
+            c = inv.map(E._matriz(gp).map(E.QVector3D(*(a + b for a, b in zip(dp["ponto"], E.G.do_encaixe_ao_centro(dp))), dp.get("z", 0.0))))
             pilares += abs(c.z() - d["z"]) < d["altura"] and any(_dentro((c.x(), c.y()), f) for f in faixa)
     return {"Rotação da parede (°)": math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 180.0,
             "Comprimento no eixo (m)": DOC._comprimento(d),

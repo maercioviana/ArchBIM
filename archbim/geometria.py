@@ -455,10 +455,25 @@ def _barra(p, ponto3d, vetor):
     return faces[2:] + laterais
 
 
+#: por onde o pilar se encaixa no ponto clicado: (lado em X, lado em Y) da seção, antes de girar
+ENCAIXES = {"canto superior esquerdo": (-1, 1), "meio da face superior": (0, 1), "canto superior direito": (1, 1),
+            "meio da face esquerda": (-1, 0), "centro": (0, 0), "meio da face direita": (1, 0),
+            "canto inferior esquerdo": (-1, -1), "meio da face inferior": (0, -1), "canto inferior direito": (1, -1)}
+
+
+def do_encaixe_ao_centro(p):
+    """(dx, dy) do ponto de inserção do pilar ao centro da seção."""
+    lx, ly = ENCAIXES[p.get("encaixe") or "centro"]
+    fundo = p["largura"] if p["secao"] in REDONDAS else p["profundidade"]
+    u, v = -lx * p["largura"] / 2, -ly * fundo / 2
+    c, s = math.cos(math.radians(p["angulo"])), math.sin(math.radians(p["angulo"]))
+    return u * c - v * s, u * s + v * c
+
+
 def pilar(p):
     _positivo(altura=p["altura"])
     c, s = math.cos(math.radians(p["angulo"])), math.sin(math.radians(p["angulo"]))
-    x, y = p["ponto"]
+    x, y = (a + b for a, b in zip(p["ponto"], do_encaixe_ao_centro(p)))
     z = p["z"] + p.get("elevacao", 0.0)
 
     def em(u, v, h=z):
