@@ -83,7 +83,7 @@ def test_janela_de_porta_tem_paginas_e_modelo_da_biblioteca(janela):
     c.cena.version += 1
     c.atualizar()
     j = c.janela_edicao
-    assert j.paginas.count() == 6 and "Marco" in j.paginas.itemText(0)
+    assert j.paginas.count() == 7 and "Marco" in j.paginas.itemText(0)
     nome = next(n for n in (j.tipo_lib.itemText(i) for i in range(j.tipo_lib.count())) if "dupla" in n.lower())
     from archbim.painel_propriedades import itens_do_tipo
     j._do_tipo(itens_do_tipo("porta")[nome], "porta")

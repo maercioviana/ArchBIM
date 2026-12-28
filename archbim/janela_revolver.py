@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDou
 from core.mesh import Edge, Face
 from tools.base import Tool, ToolContext
 
+from . import acabamentos as AC
 from . import elementos as E
 from . import revolver as R
 from .formulario import ROTULOS, campo
@@ -35,7 +36,7 @@ PAGINAS = {
     "Corpo": ("corpo_rev", "espessura_casca", "lado_casca", "tampa_base", "tampa_topo", "tampa_inicio", "tampa_fim"),
     "Gomos e facetas": ("gomos", "fundo_gomo", "segmentos", "facetas_arco", "suave"),
     "Eixo e posição": ("inclinacao_eixo", "angulo", "elevacao", "x", "y"),
-    "Identificação": ("nome", "classe_rev", "cor", "camada", "reforma"),
+    "Identificação": ("nome", "classe_rev", "mat_corpo", "cor", "camada", "reforma"),
 }
 AJUDA = {
     "angulo_giro": "360° dá a volta inteira; com subida pode passar de uma volta",
@@ -219,7 +220,7 @@ def ilustrar(chave, valor=None, w=84, h=60):
         if d["corpo_rev"] == "casca" and chave == "cúpula":
             d["corpo_rev"] = "sólido"
         eixo = False
-    elif chave == "cor":
+    elif chave in ("cor", "mat_corpo"):
         c = QColor(valor or "")
         cor = c if c.isValid() else _CORPO
         faces = R.faces(d)
@@ -735,6 +736,10 @@ class JanelaRevolver(QDialog):
         for chave, w in self.widgets.items():
             valor = self.d["ponto"][chave == "y"] if chave in ("x", "y") else self.d[chave]
             if isinstance(w, QComboBox):
+                if chave == "mat_corpo":                    # materiais criados depois que a janela abriu
+                    for nome in (*AC.nomes(AC.do_projeto()), *([valor] if valor else [])):
+                        if w.findData(nome) < 0:
+                            w.addItem(nome, nome)
                 w.setCurrentIndex(max(w.findData(valor), 0))
             elif isinstance(w, QCheckBox):
                 w.setChecked(bool(valor))
@@ -749,7 +754,10 @@ class JanelaRevolver(QDialog):
         self.mostrar_estado()
 
     def _ilustrar(self, chave):
-        self.desenhos[chave].setPixmap(ilustrar(chave, self.leitores[chave]()))
+        valor = self.leitores[chave]()
+        if chave == "mat_corpo":                            # o desenho mostra a cor do material
+            valor = (AC.ficha(self.casca.cena, valor) or {}).get("cor") if valor else ""
+        self.desenhos[chave].setPixmap(ilustrar(chave, valor))
 
     def _mudou(self, chave):
         if self._carregando:

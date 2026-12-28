@@ -240,3 +240,13 @@ def test_salva_e_abre(casca, tmp_path):
     load_into(outra, tmp_path / "r.igz")
     (_g, d), = E.todos(outra)
     assert d["tipo"] == "revolucao" and d["perfil"] == unico(casca)[1]["perfil"]
+
+
+def test_material_na_janela(casca):
+    c, jan = casca, casca.janela_revolver
+    c.janela.viewport.active_tool.on_click(ctx(c, (0, 0, 0)))
+    w = jan.widgets["mat_corpo"]
+    w.setCurrentIndex(w.findData("Concreto armado"))
+    jan.aplicar()
+    g, d = unico(c)
+    assert d["mat_corpo"] == "Concreto armado" and all(f.attrs["mat"] == "Concreto armado" for f in g.mesh.faces)

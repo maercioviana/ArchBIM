@@ -33,7 +33,7 @@ def test_abas_no_fim_e_as_de_sempre_no_lugar(janela):
     w, c = janela
     assert not c.faltando
     abas = [c.faixa.tabText(i) for i in range(c.faixa.count())]
-    assert abas == ["Projeto", "Elementos", "Vistas", "Telhados", "Massa e terreno", "Documentação", "Integração",
+    assert abas == ["Projeto", "Elementos", "Vistas", "Telhados", "Massa e terreno", "Materiais", "Documentação", "Integração",
                     "Modelagem 3D", "Passeio"]
     for nome in abas[-2:]:
         rotulos = [a.text() for a in c.menus_proprios[nome].actions() if a.text() and not a.isSeparator()]
