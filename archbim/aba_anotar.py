@@ -163,7 +163,7 @@ class Anotar(Tool):
         try:
             novo = AN.novo_grupo(viewport.scene, self.especie, **dados)
             if self.especie == "cota_curva" and not E.dados(novo)["cruzamentos"]:
-                raise ValueError("a linha não cruzou nenhuma curva: na planta, passe por um terreno com curvas de nível")
+                raise ValueError("a linha não cruzou nenhuma curva: na planta, passe por um terreno com curvas abaixo da altura de corte")
             AN.inserir(viewport.scene, viewport.history, [novo])
         except ValueError as erro:
             viewport.flash_status(f"{self.rotulo}: {erro}", 6000)

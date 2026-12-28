@@ -149,7 +149,7 @@ def colorir_ambientes(cena, historia, esquema):
         raise ValueError("não há ambientes no projeto: crie-os com a ferramenta Ambiente")
     chaves = sorted({ESQUEMAS[esquema](cena, d) for _g, d in todos}) if esquema else []
     # o ângulo áureo espalha os matizes: vizinhos na lista nunca saem parecidos
-    cores = {k: AC.hexa(colorsys.hsv_to_rgb((0.08 + i * 0.618034) % 1.0, 0.55 if i % 2 else 0.75, 0.92)) for i, k in enumerate(chaves)}
+    cores = {k: AC.hexa(colorsys.hsv_to_rgb((0.08 + i * 0.618034) % 1.0, 0.28 if i % 2 else 0.42, 0.95)) for i, k in enumerate(chaves)}
     with E.um_passo(historia):
         E._executar(historia, SetPluginDataCommand(E.CHAVE, {**E.projeto(cena), "cores_ambientes": esquema or "nome"}))
         for g, d in todos:
@@ -183,6 +183,8 @@ def _cruzamentos(cena, d):
         m = g.xform if g.xform is not None else QMatrix4x4()
         for z, p, q in E.N.TE.curvas(E.N.relevo_de(x), x["curvas"]):
             p, q = m.map(V(*p, z)), m.map(V(*q, z))
+            if p.z() > d["ancoras"][0][2] + 1e-3:               # acima do corte da planta: a curva não aparece
+                continue
             ponto = linha.intersection(LineString([(p.x(), p.y()), (q.x(), q.y())]))
             if ponto.geom_type != "Point" or ponto.is_empty:
                 continue

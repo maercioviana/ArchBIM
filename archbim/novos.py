@@ -553,7 +553,11 @@ def pecas_ambiente(d):
     h = d["altura"]
     G._positivo(altura=h)
     z0 = d["z"] + d.get("elevacao", 0.0)
-    return [(G.extrusao([(x, y, z0) for x, y in pts], (0.0, 0.0, h)), (*AC.rgba(d.get("cor") or "#8ccc8c")[:3], 0.35))]
+    cor = (*AC.rgba(d.get("cor") or "#8ccc8c")[:3], 0.35)
+    # com cor escolhida, um tapete de 5 mm virado para cima: é o que a planta, cortada, mostra do ambiente
+    # shortcut: o tapete soma 5 mm de altura ao volume do «Resumo por tipo»; a lista de ambientes usa área x altura
+    alturas = (h, 0.005) if d.get("cor") else (h,)
+    return [(G.extrusao([(x, y, z0) for x, y in pts], (0.0, 0.0, a)), cor) for a in alturas]
 
 
 PECAS = {"rampa": RP.pecas, "revolucao": RV.pecas, "luminaria": LU.pecas, "ambiente": pecas_ambiente, "trelica": TR.pecas, "estacionamento": pecas_estacionamento, "massa": pecas_massa, "subregiao": pecas_subregiao, "divisa": pecas_divisa, "cortina": pecas_cortina, "membrana": pecas_membrana, "malha": pecas_malha, "morph": pecas_morph}

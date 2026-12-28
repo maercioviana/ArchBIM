@@ -47,6 +47,7 @@ def test_cores_e_legenda(cena):
     cores = [_hoje(s, g)["cor"] for g in (a, b, c)]
     assert cores[1] == cores[2] != cores[0]
     face = E.por_id(s, E.dados(a)["id"]).mesh.faces
+    assert any(f.normal().z() > 0.9 and abs(min(v.z() for v in f.vertices) - 0.005) < 1e-6 for f in face)      # a planta a vê
     assert E.AC.hexa(next(iter(face)).attrs["color"]) == cores[0] and next(iter(face)).attrs["color"][3] == 0.35
     (_g, d), = AN.todas(s)
     assert [i[1] for i in d["itens"]] == ["Quarto", "Sala"] and E.AC.hexa(d["itens"][1][0]) == cores[0]
@@ -104,6 +105,8 @@ def test_cotas_das_curvas(cena):
     g = AN.novo_grupo(s, "cota_curva", [(1, 5, 9), (9, 5, 9)], PLANTA, 100, CAMADA)
     cruz = sorted(E.dados(g)["cruzamentos"])
     assert [c[3] for c in cruz] == ["1,00", "2,00", "3,00", "4,00"] and [c[0] for c in cruz] == pytest.approx([1, 3, 5, 7], abs=1e-3)
+    baixo = AN.novo_grupo(s, "cota_curva", [(1, 5, 1.2), (9, 5, 1.2)], PLANTA, 100, CAMADA)
+    assert [c[3] for c in E.dados(baixo)["cruzamentos"]] == ["1,00"]               # o corte esconde as outras
     AN.inserir(s, h, [g])
     malha = E.todos(s)[0][0]
     E.editar(s, h, malha, curvas=2.0)
