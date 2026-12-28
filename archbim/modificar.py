@@ -11,9 +11,13 @@ import math
 
 from PySide6.QtGui import QMatrix4x4, QVector3D
 
+from shapely.geometry import Polygon
+
 from core.history import CompoundCommand, MoveGroupCommand
 
 from . import chanfro
+from . import formas_parede as FP
+from . import geometria as G
 from . import elementos as E
 from . import revolver
 
@@ -21,7 +25,7 @@ TIPOS_OK = ("parede", "laje", "viga", "escada", "rampa", "guarda", "cortina", "m
             "subregiao", "divisa", "estacionamento", "pilar", "objeto", "luminaria", "revolucao")
 LADOS = ("esquerda", "direita", "frente", "fundo", "centro em x", "centro em y", "base", "topo")
 #: o que não se copia: o elemento novo ganha identificador e relevo próprios
-_NAO_COPIA = ("id", "tipo", "relevo", "canto")
+_NAO_COPIA = ("id", "tipo", "relevo", "canto", "hospedeira")
 
 
 def _mundo(g):
@@ -214,3 +218,148 @@ def dividir(cena, historia, grupo, distancia):
     primeira = E.editar(cena, historia, grupo, **chanfros, pontos=[_local(grupo, p0), _local(grupo, ponto)],
                         **({"cotas": [d["cotas"][0], segunda["cotas"][0]]} if d.get("cotas") else {}))
     return primeira, E.criar_varios(cena, historia, d["tipo"], [segunda])[0]
+
+
+# ---- deslocar, estender, anexar e copiar entre pavimentos -----------------------------------
+LADOS_DO_TRACADO = ("esquerda (externa)", "direita (interna)")
+
+
+def _deslocados(ds, passo):
+    """Os traçados ``passo`` metros à esquerda; os retos que se tocam na ponta continuam se tocando."""
+    retas = [([p[:2] for p in d["pontos"]], G._meias_esquadrias([p[:2] for p in d["pontos"]], bool(d.get("fechada")), passo))
+             for d in ds]
+    novos = [[[x + dx, y + dy] for (x, y), (dx, dy) in zip(pts, n)] for pts, n in retas]
+    for i, (a, _n) in enumerate(retas):
+        for j, (b, _m) in enumerate(retas):
+            if i == j or ds[i].get("fechada") or ds[j].get("fechada"):
+                continue
+            for ki, kj in ((0, 0), (0, -1), (-1, 0), (-1, -1)):
+                if math.dist(a[ki], b[kj]) > 0.01:
+                    continue
+                p, p2 = novos[i][ki], novos[i][1 if ki == 0 else -2]
+                q, q2 = novos[j][kj], novos[j][1 if kj == 0 else -2]
+                u, v = (p2[0] - p[0], p2[1] - p[1]), (q2[0] - q[0], q2[1] - q[1])
+                den = u[0] * v[1] - u[1] * v[0]
+                if i < j and abs(den) > 0.05 * math.hypot(*u) * math.hypot(*v):
+                    k = ((q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0]) / den
+                    novos[i][ki] = novos[j][kj] = [p[0] + u[0] * k, p[1] + u[1] * k]
+    return novos
+
+
+def deslocar(cena, historia, grupos, distancia, lado=LADOS_DO_TRACADO[0], copiar=True):
+    """Paralela a ``distancia``: paredes, vigas e divisas para o lado do traçado; lajes crescem (externa) ou encolhem."""
+    itens = [(g, _mundo(g)) for g in grupos if (E.dados(g) or {}).get("tipo") in ("parede", "viga", "laje", "divisa")]
+    if not itens:
+        raise ValueError("selecione paredes, vigas, lajes ou divisas")
+    if not distancia > 0:
+        raise ValueError("a distância precisa ser maior que zero")
+    passo = distancia if lado == LADOS_DO_TRACADO[0] else -distancia
+    tracados = [(g, d) for g, d in itens if d["tipo"] != "laje" and FP.forma(d) == FP.RETA]
+    novos = {id(g): pts for (g, _d), pts in zip(tracados, _deslocados([d for _g, d in tracados], passo))}
+    for g, d in itens:
+        if id(g) in novos:
+            continue
+        if FP.forma(d) == FP.CURVA:
+            cx, cy, r, a0, giro = FP.do_tracado(d["pontos"], d.get("fechada"))
+            r2 = r - passo * (1 if giro > 0 else -1)        # a esquerda de um arco anti-horário é o centro
+            if r2 < 0.05:
+                raise ValueError("a distância passa do centro da curva")
+            novos[id(g)] = [list(p) for p in FP.facetar((cx, cy, r2, a0, giro))[0]]
+            continue
+        forma = Polygon([p[:2] for p in d["pontos"]]).buffer(passo, join_style="mitre")
+        if forma.geom_type != "Polygon" or forma.is_empty:
+            raise ValueError("a distância é grande demais para encolher este contorno")
+        novos[id(g)] = [list(p) for p in forma.exterior.coords[:-1]]
+    with E.um_passo(historia):
+        if not copiar:
+            return [E.editar(cena, historia, g, pontos=[_local(g, p) for p in novos[id(g)]]) for g, _d in itens]
+        return [E.criar_varios(cena, historia, d["tipo"], [{**{k: v for k, v in d.items() if k not in _NAO_COPIA and k != "chanfros"},
+                                                            "pontos": novos[id(g)]}])[0] for g, d in itens]
+
+
+def estender(cena, historia, grupos, limite):
+    """Leva a ponta mais próxima de cada parede ou viga até o eixo de ``limite`` (estende ou apara)."""
+    (q0, q1), folga = _reta_do_mundo(limite), 0.05 + (E.dados(limite).get("espessura") or E.dados(limite).get("largura") or 0.0)
+    comp_q = math.dist(q0, q1)
+    v = ((q1[0] - q0[0]) / comp_q, (q1[1] - q0[1]) / comp_q)
+    novos = []
+    for g in (g for g in grupos if g is not limite):
+        p0, p1 = _reta_do_mundo(g)
+        comp = math.dist(p0, p1)
+        u = ((p1[0] - p0[0]) / comp, (p1[1] - p0[1]) / comp)
+        den = u[0] * v[1] - u[1] * v[0]
+        if abs(den) < 0.02:
+            raise ValueError("uma das selecionadas é paralela ao limite")
+        w = (q0[0] - p0[0], q0[1] - p0[1])
+        t, no_limite = (w[0] * v[1] - w[1] * v[0]) / den, (w[0] * u[1] - w[1] * u[0]) / den
+        if not -folga <= no_limite <= comp_q + folga:
+            raise ValueError("uma das selecionadas passa fora do limite escolhido")
+        novos.append((g, t, [p0[0] + u[0] * t, p0[1] + u[1] * t], p0, p1, comp))
+    if not novos:
+        raise ValueError("selecione antes as paredes ou vigas que vão até o limite")
+    saida = []
+    with E.um_passo(historia):
+        for g, t, ponto, p0, p1, comp in novos:
+            no_inicio = abs(t) <= abs(comp - t)
+            if (comp - t if no_inicio else t) < 0.05:
+                raise ValueError("o elemento ficaria sem comprimento")
+            vaos = [(E.dados(x)["id"], E.dados(x)["posicao"]) for x in E.vaos_de(cena, g)] if no_inicio else []
+            novo = E.editar(cena, historia, g, pontos=[_local(g, p) for p in ((ponto, p1) if no_inicio else (p0, ponto))])
+            for ident, pos in vaos:                         # contam do início: ficam onde estavam
+                E.editar(cena, historia, E.por_id(cena, ident), posicao=pos - t)
+            saida.append(novo)
+    return saida
+
+
+def anexar(cena, historia, grupos, alvo, qual="topo"):
+    """O topo vai até a face de baixo de ``alvo`` (sob o telhado, a parede é aparada por ele); a base, até a de cima."""
+    a, telhado = _caixa_do_mundo(alvo), E.dados(alvo)["tipo"] == "telhado"
+    valem = [g for g in grupos if g is not alvo and (E.dados(g) or {}).get("tipo") in ("parede", "pilar")]
+    if not valem:
+        raise ValueError("selecione paredes ou pilares")
+    if telhado and (qual == "base" or any(E.dados(g)["tipo"] == "pilar" for g in valem)):
+        raise ValueError("no telhado, só o topo das paredes se anexa")
+    saida = []
+    with E.um_passo(historia):
+        for g in valem:
+            c = _caixa_do_mundo(g)
+            if any(c[i][0] > a[i][1] + 0.01 or c[i][1] < a[i][0] - 0.01 for i in (0, 1)):
+                raise ValueError(f"{g.name} não fica sob nem sobre o elemento escolhido")
+            topo = E.dados(g)["z"] + E._matriz(g).column(3).z() + E.dados(g).get("elevacao", 0.0) + E.dados(g)["altura"]
+            if qual == "topo":
+                saida.append(E.editar(cena, historia, g, altura=round(
+                    E.dados(g)["altura"] + (a[2][1] + 0.05 if telhado else a[2][0]) - topo, 4)))
+            else:
+                sobe = a[2][1] - c[2][0]
+                saida.append(E.editar(cena, historia, g, elevacao=round(E.dados(g).get("elevacao", 0.0) + sobe, 4),
+                                      altura=round(E.dados(g)["altura"] - sobe, 4)))
+    return saida
+
+
+def copiar_para_pavimentos(cena, historia, grupos, indices):
+    """Uma cópia em cada pavimento, com as portas e janelas; o que tem a altura do pavimento fica com a do novo."""
+    pavs, daqui = E.projeto(cena)["pavimentos"], E.pavimento(cena)
+    destinos = [pavs[i] for i in indices if pavs[i]["cota"] != daqui["cota"]]
+    if not destinos:
+        raise ValueError("escolha ao menos um pavimento diferente do atual")
+    itens, novos = _validos(grupos), []
+    with E.um_passo(historia):
+        for piso in destinos:
+            dz = piso["cota"] - daqui["cota"]
+            for g, d in itens:
+                copia = _aplicar(d, lambda x, y: (x, y), dz=dz)
+                if abs((d.get("altura") or 0.0) - daqui["altura"]) < 1e-3:
+                    copia["altura"] = piso["altura"]
+                novo, = E.criar_varios(cena, historia, d["tipo"], [copia])
+                novo.layer = piso["nome"] if g.layer == daqui["nome"] else g.layer
+                E._camada(cena, novo.layer)
+                ident = E.dados(novo)["id"]
+                for v in E.vaos_de(cena, g) if d["tipo"] == "parede" else ():
+                    dv = E.dados(v)
+                    onde = E._matriz(v).map(QVector3D(dv["largura"] / 2, dv["altura"] / 2, 0.0)) + QVector3D(0, 0, dz)
+                    params = {k: copy.deepcopy(x) for k, x in dv.items()
+                              if k not in ("id", "tipo", "parede", "segmento", "posicao", "lado", "z")}
+                    vao = E.inserir_vao(cena, historia, dv["tipo"], E.por_id(cena, ident), onde, **params)
+                    vao.layer = novo.layer
+                novos.append(E.por_id(cena, ident))
+    return novos

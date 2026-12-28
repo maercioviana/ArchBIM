@@ -660,7 +660,7 @@ class FerramentaBIM(Tool):
 
     def _criar(self, viewport, onde):
         try:
-            extra = {k: v for k, v in self.parametros.items() if v is not None and k not in ("fechada", "metodo")}
+            extra = {k: v for k, v in self.parametros.items() if v is not None and k not in ("fechada", "metodo", "shaft")}
             if self.tipo == "parede":
                 if self.metodo != "trapezoidal":
                     extra.pop("espessura_fim", None)
@@ -743,7 +743,11 @@ class FerramentaBIM(Tool):
                 from . import aba_massa
                 aba_massa.plato_desenhado(viewport, contorno)
             else:
-                E.furar_laje(viewport.scene, viewport.history, contorno)
+                if self.parametros.get("shaft"):
+                    n = len(E.furar_lajes(viewport.scene, viewport.history, contorno))
+                    viewport.flash_status(f"Shaft: {n} laje(s) vazada(s)", 6000)
+                else:
+                    E.furar_laje(viewport.scene, viewport.history, contorno)
         except ValueError as erro:
             viewport.flash_status(f"{'Platô' if self.tipo == 'malha' else 'Furo na laje'}: {erro}", 6000)
         self._limpar()
@@ -1027,6 +1031,30 @@ class PuxarArchBIM(PushPullTool):
         erros = self.casca.levantar_paredes(paredes, dz)
         viewport.flash_status("\n".join(erros) if erros else f"{len(paredes)} parede(s): altura {dz:+.2f} m", 6000)
         viewport.update()
+
+
+class EscolherElemento(Tool):
+    """Um clique aponta o elemento que serve de limite, de apoio…; Esc desiste."""
+
+    uses_snap = False
+
+    def __init__(self, titulo, ao_clicar) -> None:
+        self.name, self.ao_clicar = titulo, ao_clicar
+
+    def on_activate(self, viewport) -> None:
+        viewport.setCursor(Qt.PointingHandCursor)
+        viewport.flash_status(f"{self.name} (Esc sai)", 15000)
+
+    def on_deactivate(self, viewport) -> None:
+        viewport.unsetCursor()
+
+    def on_click(self, ctx: ToolContext) -> None:
+        grupo = ctx.viewport.pick_group(ctx.screen.x(), ctx.screen.y())
+        if grupo is None or not E.dados(grupo):
+            ctx.viewport.flash_status(f"{self.name}: clique num elemento do ArchBIM", 5000)
+            return
+        ctx.viewport.set_active_tool(None)
+        self.ao_clicar(grupo)
 
 
 class CentroDaMatriz(Tool):

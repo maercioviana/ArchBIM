@@ -150,6 +150,8 @@ def _encostadas(todas):
 
 def unem(a, b):
     """As duas aceitam união e são da mesma etapa da reforma."""
+    if bool(a.get("hospedeira")) != bool(b.get("hospedeira")):      # a hospedada só se une às outras hospedadas
+        return False
     return a.get("unir", True) and b.get("unir", True) and a.get("reforma") == b.get("reforma")
 
 
@@ -334,7 +336,7 @@ class _Uniao:
                           + [(c, p.d[c]) for c in _SO_SE_HOUVER if p.d.get(c)]))
             if self.vaos.get(i):
                 partes.append([[[round(float(v), 3) + 0.0 for v in volta[:3, :3] @ q + volta[:3, 3]] for q in cantos]
-                               for cantos, _n in self.vaos[i]])
+                               for cantos, *_ in self.vaos[i]])
         coberturas = [(d["id"], d["pontos"], d["z"], d.get("base"), d.get("inclinacao"), list(m.data()))
                       for d, m in self.telhados]
         return hashlib.sha1(repr((partes, coberturas)).encode()).hexdigest()
@@ -439,19 +441,26 @@ class _Uniao:
 
 def _vaos_das_saliencias(cena):
     """{parede: [(contorno do vão, normal)]}: com saliências a face não é uma só, e o vão sai do sólido."""
-    donas = {d["id"] for _g, d in E.todos(cena) if d["tipo"] == "parede" and d.get("saliencias")}
+    donas = {}                                            # {parede com o vão: [(parede a furar, folga além da face)]}
+    for _g, d in E.todos(cena):
+        if d["tipo"] == "parede" and d.get("saliencias"):
+            donas.setdefault(d["id"], []).append((d["id"], 0.0))
+        h = d.get("hospedeira")
+        if h and h["eu"] == d["id"]:                      # os vãos da hospedeira atravessam a hospedada
+            donas.setdefault(h["id"], []).append((d["id"], h["afastamento"] + d["espessura"]))
     saida = {}
     for g, d in E.todos(cena) if donas else ():
         if d["tipo"] in E.VAOS and d["parede"] in donas:
             cantos = np.array([p.toTuple() for p in openings.footprint(g)])
             n = np.cross(cantos[1] - cantos[0], cantos[2] - cantos[0])
-            saida.setdefault(d["parede"], []).append((cantos, n / np.linalg.norm(n)))
+            for parede, folga in donas[d["parede"]]:
+                saida.setdefault(parede, []).append((cantos, n / np.linalg.norm(n), folga, d["espessura_parede"]))
     return saida
 
 
-def _faca_do_vao(p, cantos, normal):
+def _faca_do_vao(p, cantos, normal, folga, espessura):
     """O vão de um lado ao outro da parede ``p``, saliências incluídas, com a cor da face de fora."""
-    folga = 0.01 + max(s["profundidade"] for s in p.d["saliencias"])
+    folga += 0.01 + max((s["profundidade"] for s in p.d.get("saliencias") or ()), default=0.0)
     receita = E.AC.da_face(p.d, G.camadas("parede", p.d)[0][2] if p.d.get("estrutura") == "composta" else None, "externa")
     tinta = Mesh().add_face([QVector3D(0, 0, 0), QVector3D(1, 0, 0), QVector3D(0, 1, 0)])
     if receita:
@@ -459,7 +468,7 @@ def _faca_do_vao(p, cantos, normal):
     else:
         cor = p.d.get("cor") or p.g.mesh.faces[0].attrs.get("color")
         tinta.attrs["color"] = E._rgba(cor, None) if isinstance(cor, str) else cor
-    frente, fundo = cantos + normal * folga, cantos - normal * (p.t + folga)
+    frente, fundo = cantos + normal * folga, cantos - normal * (espessura + folga)
     faces = [frente, fundo[::-1]] + [np.array([fundo[i], fundo[(i + 1) % len(cantos)], frente[(i + 1) % len(cantos)], frente[i]])
                                      for i in range(len(cantos))]
     return [(f, [], tinta.attrs) for f in faces]
@@ -678,7 +687,8 @@ def _estado(cena):
     for g, d in E.todos(cena):
         if d["tipo"] in E.VAOS:
             vaos.setdefault(d["parede"], []).append((g.uid, id(d), tuple(E._matriz(g).data())))
-    chave = tuple((g.uid, id(g.mesh), id(d), tuple(E._matriz(g).data()), *(vaos.get(d["id"], ()) if d.get("saliencias") else ()))
+    chave = tuple((g.uid, id(g.mesh), id(d), tuple(E._matriz(g).data()), *(vaos.get(d["id"], ()) if d.get("saliencias") else ()),
+                   *(vaos.get(d["hospedeira"]["id"], ()) if d.get("hospedeira") else ()))
                   for g, d in E.todos(cena) if d["tipo"] == "parede")
     guardado = getattr(cena, "_archbim_juntas", None)
     if guardado is None or guardado[0] != chave:

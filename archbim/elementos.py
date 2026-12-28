@@ -810,6 +810,18 @@ def furar_laje(cena, historia, contorno, laje=None):
     return editar(cena, historia, laje, furos=[*(dados(laje).get("furos") or []), local])
 
 
+def furar_lajes(cena, historia, contorno):
+    """O shaft: o mesmo furo em todas as lajes que contêm o contorno, de baixo até em cima, num passo só."""
+    feitas = []
+    with um_passo(historia):
+        for *_c, limite, laje in _lajes_em(cena, [sum(p[i] for p in contorno) / len(contorno) for i in (0, 1)]):
+            if all(M.contem(limite, p) for p in contorno):
+                feitas.append(furar_laje(cena, historia, contorno, laje))
+    if not feitas:
+        raise ValueError("nenhuma laje contém o contorno do shaft inteiro")
+    return feitas
+
+
 def remover_furo(cena, historia, laje, indice):
     furos = list(dados(laje).get("furos") or [])
     if not 0 <= indice < len(furos):
@@ -1562,6 +1574,6 @@ def apagar(cena, historia, grupo):
 
 
 from . import cotas  # noqa: E402  (usa os elementos: vem depois deles)
-from . import juntas  # noqa: E402,F401  (as paredes se unem depois de cada comando)
+from . import hospedagem, juntas  # noqa: E402,F401  (as paredes se unem depois de cada comando)
 from . import vaos_seguem  # noqa: E402,F401  (e as portas e janelas vão com elas)
 from . import chanfro  # noqa: E402,F401  (e os chanfros voltam depois da união)

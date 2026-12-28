@@ -48,6 +48,7 @@ from . import converter
 from . import integracao as IT
 from . import documentacao as DOC
 import math
+from . import hospedagem as HO
 from . import modificar as MD
 from . import elementos as E
 from . import telhado as TH
@@ -63,9 +64,9 @@ from . import acabamentos as AC
 from . import anotacao as AN
 from . import reforma
 from . import vista as VT
-from .ferramentas import FUROS, METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
+from .ferramentas import FUROS, METODOS, MODOS, EscolherElemento, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
 from .faixa import Faixa
-from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, campo_cota, campos_de, extras_de, parametros_de
+from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, campo_cota, campos_de, extras_de, opcoes as novas_opcoes, parametros_de
 from .icones import icone, imagem_programa
 from .janela_chanfro import FerramentaChanfro
 from .janela_info import InfoDoProjeto
@@ -429,7 +430,12 @@ class Casca:
         secao("Modificar")
         for chave, rotulo, ic in (("matriz", "Matriz", "matriz"), ("espelhar", "Espelhar por eixo", "espelhar"),
                                   ("alinhar", "Alinhar", "alinhar"), ("aparar", "Aparar para o canto", "aparar"),
-                                  ("dividir", "Dividir elemento", "dividir")):
+                                  ("dividir", "Dividir elemento", "dividir"), ("deslocar", "Deslocar (paralela)", "deslocar"),
+                                  ("estender", "Estender até…", "estender"), ("anexar_topo", "Anexar o topo a…", "anexar_topo"),
+                                  ("anexar_base", "Anexar a base a…", "anexar_base"),
+                                  ("pavimentos", "Copiar para pavimentos", "copiar_pavimentos"),
+                                  ("hospedar", "Hospedar parede em outra", "hospedar"),
+                                  ("soltar", "Soltar parede hospedada", "dividir")):
             botao("mod_" + chave, rotulo, ic, lambda q=chave: self.modificar(q))
         botao("mod_unir", "Unir paredes", "juncoes", self.unir_paredes)
         botao("mod_separar", "Separar paredes", "dividir", lambda: self.unir_paredes(False))
@@ -934,7 +940,19 @@ class Casca:
                                ("Localizar e selecionar por critérios…", "Localizar e\nselecionar", "localizar", self.localizar),
                                ("Converter em BIM…", "Converter\nem BIM", "converter", self.converter_em_bim),
                                ("Apagar elemento selecionado", "Apagar", "apagar", self.apagar)]),
-                ("Paredes", [("Editar montagem: camadas, contorno, saliências e frisos…", "Editar\nmontagem", "montagem",
+                ("Editar em conjunto", [
+                    ("Deslocar: paralela a uma distância…", "Deslocar", "deslocar", lambda: self.modificar("deslocar")),
+                    ("Estender ou aparar até outra parede ou viga…", "Estender\naté", "estender", lambda: self.modificar("estender")),
+                    ("Anexar o topo a uma laje, viga ou telhado…", "Anexar\no topo", "anexar_topo",
+                     lambda: self.modificar("anexar_topo")),
+                    ("Anexar a base a uma laje ou outro elemento…", "Anexar\na base", "anexar_base",
+                     lambda: self.modificar("anexar_base")),
+                    ("Copiar para outros pavimentos…", "Copiar p/\npavimentos", "copiar_pavimentos",
+                     lambda: self.modificar("pavimentos"))]),
+                ("Paredes", [("Hospedar uma parede nova nas selecionadas…", "Hospedar\nem outra", "hospedar",
+                              lambda: self.modificar("hospedar")),
+                             ("Soltar a parede hospedada", "Soltar\nhospedada", "dividir", lambda: self.modificar("soltar")),
+                             ("Editar montagem: camadas, contorno, saliências e frisos…", "Editar\nmontagem", "montagem",
                               self.editar_montagem),
                              ("Unir paredes (seleção)", "Unir\nparedes", "juncoes", self.unir_paredes),
                              ("Separar paredes (seleção)", "Separar\nparedes", "dividir",
@@ -950,6 +968,7 @@ class Casca:
                                        lambda: self.espelhar_vaos("y"))]),
                 ("Lajes", [("Laje por paredes (seleção)…", "Laje por\nparedes", "laje_paredes", self.laje_por_paredes),
                            ("Furo na laje", "Furo", "furo", self.furo_na_laje),
+                           ("Shaft: o mesmo furo em todas as lajes", "Shaft", "shaft", lambda: self.furo_na_laje(True)),
                            ("Furos da laje selecionada…", "Editar\nfuros", "furos", self.furos_da_laje),
                            ("Ajustar perímetro da laje…", "Ajustar\nperímetro", "perimetro", self.ajustar_perimetro)]),
                 ("Iluminação", [("Luminária", "Luminária", "luminaria", lambda: self.ferramenta("luminaria")),
@@ -1273,6 +1292,8 @@ class Casca:
         if tipo == "revolucao":                             # tem janela e ferramenta próprias
             self._janela_revolver().carregar(self.parametros[tipo])
             return self.revolver()
+        if tipo == "laje" and self.parametros[tipo].get("metodo") not in FUROS:
+            self.parametros[tipo]["shaft"] = False
         vp.set_active_tool(FerramentaBIM(tipo, self.janela, self.parametros[tipo]))
         vp.setFocus()
         self.atualizar()
@@ -2188,8 +2209,9 @@ class Casca:
         dialogo.exec()
         return dialogo
 
-    def furo_na_laje(self):
-        """A ferramenta Laje num método de furo: o contorno desenhado vaza a laje sob ele."""
+    def furo_na_laje(self, shaft=False):
+        """A ferramenta Laje num método de furo: o contorno desenhado vaza a laje sob ele; ``shaft`` = todas elas."""
+        self.parametros["laje"]["shaft"] = shaft
         if self.parametros["laje"].get("metodo") not in FUROS:
             self.parametros["laje"]["metodo"] = FUROS[0]
         self.ferramenta("laje")
@@ -2576,6 +2598,66 @@ class Casca:
             else:
                 self.janela_revolver.hide()
 
+    def _modificar_conjunto(self, qual, grupos):
+        """Os comandos que perguntam uma medida ou esperam o clique no elemento de referência."""
+        cena, historia = self.cena, self.historia
+        if qual == "deslocar":
+            r = self._perguntar("Deslocar", [("distancia", "Distância entre eixos (m)", 1.0),
+                                             ("lado", "Lado do traçado", MD.LADOS_DO_TRACADO), ("copiar", "Manter o original", True)])
+            return r and self._executar_conjunto(lambda: MD.deslocar(cena, historia, grupos, **r))
+        if qual == "pavimentos":
+            pavs, aqui = E.projeto(cena)["pavimentos"], E.pavimento(cena)["cota"]
+            opcoes = [(i, f"{p['nome']} ({p['cota']:+.2f} m)", False) for i, p in enumerate(pavs) if p["cota"] != aqui]
+            if not opcoes:
+                raise ValueError("crie outro pavimento antes (Projeto, Pavimentos)")
+            r = self._perguntar("Copiar para pavimentos", opcoes)
+            return r and self._executar_conjunto(
+                lambda: MD.copiar_para_pavimentos(cena, historia, grupos, [i for i, sim in r.items() if sim]))
+        if qual == "soltar":
+            return self._executar_conjunto(lambda: HO.soltar(cena, historia, grupos))
+        if qual == "hospedar":
+            presas = [E.dados(g)["hospedeira"] for g in grupos if E.dados(g).get("hospedeira")]
+            atual = presas[0] if presas else {"lado": "externa", "afastamento": 0.0, "altura": True}
+            lados = sorted(HO.LADOS, key=lambda x: x != atual["lado"])
+            campos = [("lado", "Face da hospedeira", lados), ("afastamento", "Afastamento da face (m)", float(atual["afastamento"])),
+                      ("altura", "Acompanhar a base e a altura", bool(atual["altura"]))]
+            if presas:                                      # já hospedadas: muda a posição delas
+                r = self._perguntar("Parede hospedada", campos)
+                return r and self._executar_conjunto(lambda: HO.mudar(cena, historia, grupos, **r))
+            r = self._perguntar("Hospedar parede em outra", [
+                ("tipo", "Parede nova", ["básica", *novas_opcoes("composicao", "parede")]),
+                ("espessura", "Espessura, se básica (m)", 0.05), *campos])
+            if r is None:
+                return None
+            tipo, espessura = r.pop("tipo"), r.pop("espessura")
+            r.update({"espessura": espessura} if tipo == "básica" else {"estrutura": "composta", "composicao": tipo})
+            return self._executar_conjunto(lambda: HO.hospedar(cena, historia, grupos, **r))
+        titulo, fazer = {
+            "estender": ("Estender: clique na parede ou viga que serve de limite", MD.estender),
+            "anexar_topo": ("Anexar o topo: clique na laje, viga ou telhado", MD.anexar),
+            "anexar_base": ("Anexar a base: clique no elemento de apoio", lambda *a: MD.anexar(*a, "base"))}[qual]
+        ids = [E.dados(g)["id"] for g in grupos]
+        self.janela.viewport.set_active_tool(EscolherElemento(titulo, lambda alvo: self._executar_conjunto(
+            lambda: fazer(cena, historia, [g for g in (E.por_id(cena, i) for i in ids) if g is not None], alvo))))
+        return None
+
+    def _executar_conjunto(self, fazer):
+        """Faz e seleciona o resultado; o que falha no meio volta como estava."""
+        pilha = self.historia.undo_stack
+        antes = pilha[-1] if pilha else None
+        try:
+            novos = fazer()
+        except ValueError as erro:
+            if pilha and pilha[-1] is not antes:
+                self.historia.undo()
+            self._avisar(str(erro))
+            return
+        self.cena.selection.clear()
+        self.cena.selection.update(g for g in (E.atual(self.cena, g) or g for g in novos) if g in self.cena.groups)
+        self._visto = None
+        self.janela.viewport.update()
+        self.atualizar()
+
     def modificar(self, qual):
         if qual == "matriz":
             return self.abrir_matriz()
@@ -2585,6 +2667,8 @@ class Casca:
             return
         try:
             cx, cy = self._centro_da_selecao(grupos)
+            if qual in ("deslocar", "estender", "anexar_topo", "anexar_base", "pavimentos", "hospedar", "soltar"):
+                return self._modificar_conjunto(qual, grupos)
             if qual == "espelhar" and all(E.dados(g)["tipo"] in E.VAOS for g in grupos):
                 r = self._perguntar("Espelhar no vão", [("eixo", "Eixo (reta pelo centro da porta ou janela)",
                                                          ["X", "Y"])])
