@@ -153,6 +153,7 @@ def test_hospedada_acompanha_a_hospedeira(cena):
     h2.execute(MoveGroupCommand(_hoje(s2, a), QVector3D(0, 2, 0)))
     assert limites(_hoje(s2, b))[4] == pytest.approx(1.8, abs=1e-5)
     E.apagar(s2, h2, _hoje(s2, a))
+    assert not E.juntas._hospedada({"id": "colada", "hospedeira": {"id": "x", "eu": "original"}})
     assert _hoje(s2, b) is not None
 
 

@@ -148,9 +148,14 @@ def _encostadas(todas):
     return viz
 
 
+def _hospedada(d):
+    """Presa a outra parede; a cópia colada tem outro id e já é independente."""
+    return (d.get("hospedeira") or {}).get("eu") == d["id"]
+
+
 def unem(a, b):
     """As duas aceitam união e são da mesma etapa da reforma."""
-    if bool(a.get("hospedeira")) != bool(b.get("hospedeira")):      # a hospedada só se une às outras hospedadas
+    if _hospedada(a) != _hospedada(b):      # a hospedada só se une às outras hospedadas
         return False
     return a.get("unir", True) and b.get("unir", True) and a.get("reforma") == b.get("reforma")
 
