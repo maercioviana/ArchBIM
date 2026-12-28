@@ -191,6 +191,11 @@ def curvas(c):
     return None if r is None else _tentar(c, lambda: E.editar(c.cena, c.historia, g, **r))
 
 
+def _cotar_curvas(c):
+    from . import aba_anotar
+    aba_anotar.anotar(c, "cota_curva")
+
+
 def _criar_terreno(c, pontos, origem):
     """Pergunta a altitude que vira 0,00 e as curvas, e cria o terreno."""
     menor = min(p[2] for p in pontos)
@@ -280,6 +285,7 @@ def grupos(c):
             ("Terreno de arquivo de pontos (CSV, TXT, XYZ)…", "De\narquivo", "terreno_arquivo", lambda: de_arquivo(c)),
             ("Terreno pelas curvas de nível selecionadas…", "Pelas\ncurvas", "terreno_curvas", lambda: da_selecao(c)),
             ("Curvas de nível no terreno…", "Curvas\nde nível", "curvas", lambda: curvas(c)),
+            ("Cotas das curvas de nível (dois cliques na planta)", "Cotar as\ncurvas", "cota_curva", lambda: _cotar_curvas(c)),
             ("Terreno livre (malha para esculpir)", "Terreno\nlivre", "subregiao", [
                 (n, B + n) for n in ("Terreno do zero", "Terreno a partir de curvas de nível", "Terreno a partir de pontos",
                                      "Definir altura", "Deformar terreno", "Estampar plataforma", "Projetar no terreno",

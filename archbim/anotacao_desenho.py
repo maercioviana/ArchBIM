@@ -27,6 +27,9 @@ ESPECIES = {
     "texto": ("Texto", "texto", 1, "clique o lugar do texto", True),
     "chamada": ("Texto com linha de chamada", "chamada", 2, "clique o ponto apontado e depois o lugar do texto", True),
     "etiqueta": ("Etiqueta do elemento", "etiqueta", 2, "clique o elemento e depois o lugar da etiqueta", False),
+    "etiqueta_material": ("Etiqueta de material (camadas)", "etiqueta_material", 2, "clique o elemento e depois o lugar do texto", False),
+    "legenda": ("Legenda das cores dos ambientes", "legenda", 1, "clique o canto de cima, à esquerda, da legenda", False),
+    "cota_curva": ("Cotas das curvas de nível", "cota_curva", 2, "clique dois pontos: cada curva cruzada recebe a cota dela", False),
     "nivel": ("Cota de nível", "nivel", 1, "clique o ponto", False),
     "coordenada": ("Coordenada do ponto", "coordenada", 2, "clique o ponto e depois o lugar do texto", False),
     "inclinacao": ("Inclinação", "inclinacao", 2, "clique o ponto alto e depois o ponto baixo, no sentido da descida", False),
@@ -56,10 +59,11 @@ TIPO = ("Anotação", "IfcAnnotation", (0.10, 0.10, 0.10), {
     "tipo_linha": "contínua", "hachura": "diagonal", "medida": 0.05})
 ESCOLHAS = {"moldura_texto": MOLDURAS, "tipo_linha": LINHAS, "hachura": tuple(HACHURAS), "ponta": SETAS}
 #: o que só algumas espécies usam; o resto vale para todas
-_SO_DE = {"moldura_texto": ("texto", "chamada", "etiqueta", "coordenada"), "ponta": ("chamada", "etiqueta", "coordenada"),
+_SO_DE = {"moldura_texto": ("texto", "chamada", "etiqueta", "etiqueta_material", "coordenada"),
+          "ponta": ("chamada", "etiqueta", "etiqueta_material", "coordenada"),
           "tipo_linha": ("linha", "regiao"), "hachura": ("regiao",), "medida": ("isolamento",)}
 #: padrões próprios da espécie
-PADROES = {"etiqueta": {"moldura_texto": "retângulo", "ponta": "nenhuma"},
+PADROES = {"etiqueta": {"moldura_texto": "retângulo", "ponta": "nenhuma"}, "etiqueta_material": {"ponta": "ponto"},
            "nuvem": {"cor": "#c62828", "espessura_linha": 0.35}, "titulo": {"altura_texto": 3.5},
            "eixo": {"altura_texto": 3.5}, "detalhe": {"altura_texto": 3.5}}
 
@@ -451,7 +455,30 @@ def _luminaria(t, d, _a, _texto):
         t.linha([(u * 1000 / d["escala"], v * 1000 / d["escala"]) for u, v in linha])
 
 
-_DESENHAR = {"texto": _texto, "chamada": _chamada, "etiqueta": _chamada, "coordenada": _chamada, "nivel": _nivel,
+def _legenda(t, d, _a, texto):
+    passo = t.h * 2.0
+    t.texto(texto, 0, -t.h)
+    for i, (cor, nome) in enumerate(d.get("itens") or (), 1):
+        y = -t.h - i * passo
+        caixa = [(0, y - t.h * 0.2), (t.h * 2.4, y - t.h * 0.2), (t.h * 2.4, y + t.h * 1.2), (0, y + t.h * 1.2)]
+        t.fundos.append((Polygon(caixa), tuple(cor)))
+        t.linha([*caixa, caixa[0]], esp=0.13)
+        t.texto(nome, t.h * 3.2, y)
+
+
+def _cota_curva(t, d, a, _texto):
+    k = 1000 / d["escala"]
+    if not d.get("cruzamentos"):                            # ainda sem terreno sob ela: a linha mostra onde está
+        t.linha(a[:2], "tracejada")
+    for u, v, giro, cota in d.get("cruzamentos") or ():
+        g, meia, alto = _em_pe(giro), t.largura(cota) / 2 + t.h * 0.3, t.h * 0.75
+        c, s, x, y = math.cos(g), math.sin(g), u * k, v * k
+        t.fundos.append((Polygon([(x + p * c - q * s, y + p * s + q * c) for p, q in
+                                  ((-meia, -alto), (meia, -alto), (meia, alto), (-meia, alto))]), (1.0, 1.0, 1.0, 1.0)))
+        t.texto(cota, x + s * t.h / 2, y - c * t.h / 2, "centro", g)
+
+
+_DESENHAR = {"texto": _texto, "chamada": _chamada, "etiqueta": _chamada, "etiqueta_material": _chamada, "legenda": _legenda, "cota_curva": _cota_curva, "coordenada": _chamada, "nivel": _nivel,
              "inclinacao": _seta, "seta": _seta, "angular": _angular, "raio": _radial, "diametro": _radial, "arco": _arco,
              "linha": _linha, "regiao": _regiao, "mascara": _regiao, "nuvem": _nuvem, "isolamento": _isolamento,
              "quebra": _quebra, "quebra_canto": _quebra_canto, "prego": _prego, "eixo": _eixo, "detalhe": _detalhe, "titulo": _titulo, "norte": _norte, "grafica": _grafica,

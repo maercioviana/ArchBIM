@@ -9,6 +9,7 @@ import math
 
 from core.triangulate import earcut
 
+from . import acabamentos as AC
 from . import geometria as G
 from . import luminaria as LU
 from . import anotacao_desenho as AD
@@ -552,7 +553,7 @@ def pecas_ambiente(d):
     h = d["altura"]
     G._positivo(altura=h)
     z0 = d["z"] + d.get("elevacao", 0.0)
-    return [(G.extrusao([(x, y, z0) for x, y in pts], (0.0, 0.0, h)), (0.55, 0.80, 0.55, 0.35))]
+    return [(G.extrusao([(x, y, z0) for x, y in pts], (0.0, 0.0, h)), (*AC.rgba(d.get("cor") or "#8ccc8c")[:3], 0.35))]
 
 
 PECAS = {"rampa": RP.pecas, "revolucao": RV.pecas, "luminaria": LU.pecas, "ambiente": pecas_ambiente, "trelica": TR.pecas, "estacionamento": pecas_estacionamento, "massa": pecas_massa, "subregiao": pecas_subregiao, "divisa": pecas_divisa, "cortina": pecas_cortina, "membrana": pecas_membrana, "malha": pecas_malha, "morph": pecas_morph}

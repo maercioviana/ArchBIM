@@ -7,21 +7,25 @@ própria vista, como as cotas automáticas. O desenho de cada espécie está em 
 """
 from __future__ import annotations
 
+import colorsys
 import math
 
 from PySide6.QtGui import QMatrix4x4, QVector3D as V
-from shapely.geometry import MultiPolygon, Point, Polygon, box
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
 
-from core.history import CompoundCommand, DeleteGroupCommand, EditTextLabelCommand, InsertGroupCommand
+from core.history import CompoundCommand, DeleteGroupCommand, EditTextLabelCommand, InsertGroupCommand, SetPluginDataCommand
 
+from . import acabamentos as AC
 from . import elementos as E
 from . import geometria as G
 from .anotacao_desenho import ESPECIES, PADROES, numero, planas, tracar
 
 PREFIXO = "Anotações · "
 #: espécies que aceitam pontos repetidos (um clique só, ou alvo e texto no mesmo lugar)
-_SOLTAS = ("texto", "nivel", "titulo", "norte", "grafica", "luminaria", "chamada", "etiqueta", "coordenada")
+_SOLTAS = ("texto", "nivel", "titulo", "norte", "grafica", "luminaria", "chamada", "etiqueta", "etiqueta_material", "coordenada", "legenda")
+#: as que nascem de um clique sobre o elemento
+COM_ALVO = ("etiqueta", "etiqueta_material")
 
 
 # ---- do papel para o modelo --------------------------------------------------
@@ -111,6 +115,86 @@ def texto_da_etiqueta(cena, d):
     return m
 
 
+def materiais_de(d):
+    """Uma linha por camada, na ordem da montagem, ou uma por parte com material."""
+    if d.get("estrutura") == "composta" and d["tipo"] in ("parede", "laje"):
+        return [f"{numero(c[1] * 100, 1)} cm {c[0]}" for c in G.camadas(d["tipo"], d)]
+    partes = [(p, d["mat_" + p]) for p in AC.PARTES.get(d["tipo"], ()) if d.get("mat_" + p)]
+    if partes:
+        return [nome if p == "corpo" else f"{AC.NOMES_PARTE[p]}: {nome}" for p, nome in partes]
+    return [d["material"]] if d["tipo"] == "escada" else [f"{E.TIPOS[d['tipo']][0]}: material a definir"]
+
+
+# ---- cores dos ambientes e cotas das curvas ------------------------------------
+_FAIXAS = ((5, "até 5 m²"), (10, "5 a 10 m²"), (20, "10 a 20 m²"), (50, "20 a 50 m²"), (math.inf, "mais de 50 m²"))
+#: como agrupar -> a chave do ambiente
+ESQUEMAS = {"nome": lambda c, d: d["nome"] or "sem nome", "piso": lambda c, d: d["piso"] or "sem piso informado",
+            "área": lambda c, d: next(nome for ate, nome in _FAIXAS if d["area_m2"] <= ate),
+            "pavimento": lambda c, d: _do_pavimento(c, d["z"])}
+
+
+def _do_pavimento(cena, z):
+    from .documentacao import _pavimento_de
+    return _pavimento_de(cena, z)
+
+
+def _ambientes(cena):
+    return [(g, d) for g, d in E.todos(cena) if d["tipo"] == "ambiente"]
+
+
+def colorir_ambientes(cena, historia, esquema):
+    """Uma cor por grupo do ``esquema``; vazio volta ao verde de sempre."""
+    todos = _ambientes(cena)
+    if not todos:
+        raise ValueError("não há ambientes no projeto: crie-os com a ferramenta Ambiente")
+    chaves = sorted({ESQUEMAS[esquema](cena, d) for _g, d in todos}) if esquema else []
+    # o ângulo áureo espalha os matizes: vizinhos na lista nunca saem parecidos
+    cores = {k: AC.hexa(colorsys.hsv_to_rgb((0.08 + i * 0.618034) % 1.0, 0.55 if i % 2 else 0.75, 0.92)) for i, k in enumerate(chaves)}
+    with E.um_passo(historia):
+        E._executar(historia, SetPluginDataCommand(E.CHAVE, {**E.projeto(cena), "cores_ambientes": esquema or "nome"}))
+        for g, d in todos:
+            cor = cores[ESQUEMAS[esquema](cena, d)] if esquema else ""
+            if d.get("cor", "") != cor:
+                E.editar(cena, historia, g, cor=cor)
+        legendas = [DeleteGroupCommand(g) for g, d in todas(cena) if d["especie"] == "legenda"]
+        novas = [InsertGroupCommand(novo_grupo(cena, "legenda", d["ancoras"], (d["direita"], d["cima"], d["frente"]), d["escala"], g.layer,
+                                               **{k: d[k] for k in ("altura_texto", "espessura_linha", "cor", "texto")}))
+                 for g, d in todas(cena) if d["especie"] == "legenda"]
+        if legendas:
+            E._executar(historia, CompoundCommand(legendas + novas))
+    return len(chaves)
+
+
+def legenda_dos_ambientes(cena, esquema):
+    """[(grupo, cor)] dos ambientes do projeto."""
+    achados = {}
+    for _g, d in _ambientes(cena):
+        achados.setdefault(ESQUEMAS[esquema](cena, d), d.get("cor") or "#8ccc8c")
+    return sorted(achados.items())
+
+
+def _cruzamentos(cena, d):
+    """[(u, v, ângulo da curva, cota)] onde a linha marcada cruza as curvas de nível do terreno."""
+    a, b = (p[:2] for p in d["ancoras"][:2])
+    linha, dr, ci, saida = LineString([a, b]), d["direita"], d["cima"], []
+    for g, x in E.todos(cena):
+        if x["tipo"] != "malha" or not x.get("curvas") or g.hidden:
+            continue
+        m = g.xform if g.xform is not None else QMatrix4x4()
+        for z, p, q in E.N.TE.curvas(E.N.relevo_de(x), x["curvas"]):
+            p, q = m.map(V(*p, z)), m.map(V(*q, z))
+            ponto = linha.intersection(LineString([(p.x(), p.y()), (q.x(), q.y())]))
+            if ponto.geom_type != "Point" or ponto.is_empty:
+                continue
+            e, t = (ponto.x - a[0], ponto.y - a[1]), (q.x() - p.x(), q.y() - p.y())
+            u, v = (e[0] * w[0] + e[1] * w[1] for w in (dr, ci))
+            if any(math.dist((u, v), s[:2]) < 1e-3 for s in saida):       # a linha passou bem na emenda de dois trechos
+                continue
+            giro = math.atan2(t[0] * ci[0] + t[1] * ci[1], t[0] * dr[0] + t[1] * dr[1])
+            saida.append([round(u, 5), round(v, 5), round(giro, 5), numero(p.z())])
+    return saida
+
+
 def _caixa(g):
     m = g.xform if g.xform is not None else QMatrix4x4()
     pts = [m.map(v.position).toTuple() for v in g.mesh.vertices]
@@ -166,6 +250,15 @@ def preparar(cena, d, _pedidos=()):
     if sp == "etiqueta":
         g = E.por_id(cena, d.get("alvo"))
         d["texto_calculado"] = texto_da_etiqueta(cena, E.dados(g)) if g is not None else d.get("texto_calculado") or "?"
+    elif sp == "etiqueta_material":
+        g = E.por_id(cena, d.get("alvo"))
+        d["texto_calculado"] = "|".join(materiais_de(E.dados(g))) if g is not None else d.get("texto_calculado") or "?"
+    elif sp == "legenda":
+        esquema = d.setdefault("esquema", E.projeto(cena).get("cores_ambientes", "nome"))
+        d["texto_calculado"] = f"AMBIENTES POR {esquema.upper()}"
+        d["itens"] = [[[*AC.rgba(cor)[:3], 1.0], chave] for chave, cor in legenda_dos_ambientes(cena, esquema)]
+    elif sp == "cota_curva":
+        d["cruzamentos"] = _cruzamentos(cena, d) if em_planta else []
     elif sp == "nivel":
         z = o[2]
         if em_planta:

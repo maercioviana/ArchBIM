@@ -105,6 +105,7 @@ LISTAS["Terreno: corte e aterro"] = (("malha",), [*_BASE, ("Área (m²)", lambda
                                                   ("Platôs", lambda d, g, c: len(d.get("platos") or [])),
                                                   ("Corte (m³)", lambda d, g, c: d.get("corte_m3", 0.0)), ("Aterro (m³)", lambda d, g, c: d.get("aterro_m3", 0.0)),
                                                   ("Sobra de terra (m³)", lambda d, g, c: d.get("corte_m3", 0.0) - d.get("aterro_m3", 0.0))])
+LISTAS["Materiais"] = ((), [])                # à parte: a soma por material, camada por camada
 LISTAS["Resumo por tipo"] = ((), [])          # montada à parte: contagem e volume de cada tipo
 
 
@@ -113,6 +114,8 @@ def listar(cena, nome):
     if nome not in LISTAS:
         raise ValueError(f"lista desconhecida: {nome}")
     tipos, colunas = LISTAS[nome]
+    if nome == "Materiais":
+        return materiais_do_modelo(cena)
     if nome == "Resumo por tipo":
         soma = {}
         for g, d in E.todos(cena):
@@ -127,6 +130,78 @@ def listar(cena, nome):
         if d["tipo"] in tipos and not g.hidden:
             linhas.append([round(v, 3) if isinstance(v, float) else v for v in (f(d, g, cena) for _c, f in colunas)])
     return [c for c, _f in colunas], sorted(linhas, key=lambda r: (str(r[1]) if nome == "Ambientes" else str(r[1]), str(r[0])))
+
+
+def materiais_do_modelo(cena):
+    """(cabeçalho, linhas) por material e tipo de elemento: área, volume, massa e carbono, já sem os vãos."""
+    from . import acabamentos as AC
+    from . import montagem as MO
+    soma = {}
+
+    def juntar(material, tipo, area, volume):
+        s = soma.setdefault((material, E.TIPOS[tipo][0]), [0.0, 0.0])
+        s[0] += area
+        s[1] += volume
+    for g, d in E.todos(cena):
+        tipo, corpo = d["tipo"], d.get("mat_corpo")
+        if g.hidden:
+            continue
+        if tipo in ("parede", "laje") and d.get("estrutura") == "composta":
+            # shortcut: as saliências entram divididas pelas camadas; separar quando houver quantitativo de frisos
+            area = volume_do_grupo(g) / d["espessura"]
+            for nome, esp, *_resto in G.camadas(tipo, d):
+                juntar(nome, tipo, area, area * esp)
+        elif corpo or tipo in ("parede", "laje", "pilar", "viga", "escada"):
+            juntar(corpo or (d["material"] if tipo == "escada" else "sem material definido"), tipo, 0.0, volume_do_grupo(g))
+        for parte in AC.PARTES.get(tipo, ()):                # o que só reveste uma face conta em área
+            nome = d.get("mat_" + parte)
+            if nome and parte != "corpo" and nome != corpo:
+                juntar(nome, tipo, sum(AC.area_da_face(f) for f in g.mesh.faces if f.attrs.get("mat") == nome), 0.0)
+    linhas = []
+    for (material, tipo), (area, volume) in sorted(soma.items()):
+        conhecido = material in cena.materials or material in AC.biblioteca()
+        f = AC.dados_tecnicos(cena, material if conhecido else MO.TECNICO.get(material, material))
+        linhas.append([material, tipo, round(area, 2) or "", round(volume, 3) or "", round(volume * f["densidade"], 1) or "",
+                       round(volume * f["carbono"], 1) or ""])
+    return ["Material", "Onde", "Área (m²)", "Volume (m³)", "Massa (kg)", "Carbono (kg CO₂e)"], linhas
+
+
+# ---- numeração por regra ------------------------------------------------------------------------------
+#: o que se numera -> tipos
+NUMERAVEIS = {"ambientes": ("ambiente",), "portas": ("porta",), "janelas": ("janela", "janela_canto"), "pilares": ("pilar",),
+              "vigas": ("viga",), "paredes": ("parede",), "lajes": ("laje",), "vagas de estacionamento": ("estacionamento",)}
+ORDENS = ("linhas: da esquerda para a direita, de cima para baixo", "colunas: de cima para baixo, da esquerda para a direita")
+CONTAGENS = ("recomeça em cada pavimento", "contínua no projeto", "centena do pavimento (101, 201…)")
+
+
+def numerar(cena, historia, quais, prefixo="", inicio=1, algarismos=2, ordem=ORDENS[0], contagem=CONTAGENS[1], so=None):
+    """Numera pela posição em planta; ambiente recebe o número e os demais, o nome. As etiquetas acompanham."""
+    from . import anotacao as AN
+    itens = [(g, d) for g, d in E.todos(cena) if d["tipo"] in NUMERAVEIS[quais] and (so is None or g in so)]
+    if not itens:
+        raise ValueError(f"não há {quais} para numerar")
+    if inicio < 0 or not 1 <= algarismos <= 6:
+        raise ValueError("o início não pode ser negativo e os algarismos vão de 1 a 6")
+    pisos = [p["nome"] for p in sorted(E.projeto(cena)["pavimentos"], key=lambda p: p["cota"])]
+
+    def lugar(item):
+        lo, hi = AN._caixa(item[0])
+        x, y = (lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2
+        # fileiras de 1 m: um desalinhamento pequeno não muda a ordem
+        return pisos.index(_pavimento_de(cena, lo[2] + 0.1)), *((round(y), x) if ordem == ORDENS[0] else (round(x), y))
+    proximos, passos = {}, []
+    for item in sorted(itens, key=lugar):
+        piso = lugar(item)[0]
+        balde = 0 if contagem == CONTAGENS[1] else piso
+        n = proximos[balde] = proximos.get(balde, inicio - 1) + 1
+        passos.append((item[0], f"{prefixo}{n + (100 * (piso + 1) if contagem == CONTAGENS[2] else 0):0{algarismos}d}"))
+    with E.um_passo(historia):
+        for g, texto in passos:
+            campo = "numero" if E.dados(g)["tipo"] == "ambiente" else "nome"
+            if E.dados(g).get(campo) != texto:
+                E.editar(cena, historia, E.por_id(cena, E.dados(g)["id"]) or g, **{campo: texto})
+        AN.atualizar(cena, historia)
+    return len(passos)
 
 
 def para_csv(cabecalho, linhas, destino):

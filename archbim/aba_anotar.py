@@ -111,9 +111,9 @@ class Anotar(Tool):
         if not self._pronta(vp):
             return
         p = self._ponto(ctx)
-        if self.pontos and (p - self.pontos[-1]).length() < 1e-4 and self.especie not in ("etiqueta", "chamada", "coordenada"):
+        if self.pontos and (p - self.pontos[-1]).length() < 1e-4 and self.especie not in (*AN.COM_ALVO, "chamada", "coordenada"):
             return
-        if self.especie == "etiqueta" and not self.pontos:
+        if self.especie in AN.COM_ALVO and not self.pontos:
             achado = AN.elemento_sob(vp.scene, p, self.plano[0][2])
             if achado is None:
                 vp.flash_status("Etiqueta: clique sobre um elemento do ArchBIM", 5000)
@@ -161,7 +161,10 @@ class Anotar(Tool):
 
     def criar(self, viewport, dados):
         try:
-            AN.inserir(viewport.scene, viewport.history, [AN.novo_grupo(viewport.scene, self.especie, **dados)])
+            novo = AN.novo_grupo(viewport.scene, self.especie, **dados)
+            if self.especie == "cota_curva" and not E.dados(novo)["cruzamentos"]:
+                raise ValueError("a linha não cruzou nenhuma curva: na planta, passe por um terreno com curvas de nível")
+            AN.inserir(viewport.scene, viewport.history, [novo])
         except ValueError as erro:
             viewport.flash_status(f"{self.rotulo}: {erro}", 6000)
             return
@@ -212,6 +215,36 @@ def etiquetar_todos(c, quais=None):
         return 0
     _feito(c, f"{len(novas)} etiquetas criadas")
     return len(novas)
+
+
+def numerar(c):
+    from . import documentacao as DOC
+    alvo = {g for g in c.cena.selection if E.dados(g)}
+    r = c._perguntar("Numerar por regra", [
+        ("quais", "Elementos", list(DOC.NUMERAVEIS)), ("prefixo", "Prefixo (ex.: P, J, A-)", ""), ("inicio", "Começar em", 1),
+        ("algarismos", "Algarismos", 2), ("ordem", "Ordem na planta", list(DOC.ORDENS)), ("contagem", "Contagem", list(DOC.CONTAGENS)),
+        *([("so", "Só os selecionados", True)] if alvo else [])])
+    if r is None:
+        return
+    r["so"] = alvo if r.pop("so", False) else None
+    try:
+        n = DOC.numerar(c.cena, c.historia, **r)
+    except ValueError as erro:
+        c._avisar(str(erro).capitalize() + ".")
+        return
+    _feito(c, f"{n} {r['quais']} numerados")
+
+
+def cores_dos_ambientes(c):
+    r = c._perguntar("Cores dos ambientes", [("por", "Uma cor para cada", [*AN.ESQUEMAS, "nenhum (voltar ao verde)"])])
+    if r is None:
+        return
+    try:
+        n = AN.colorir_ambientes(c.cena, c.historia, r["por"] if r["por"] in AN.ESQUEMAS else "")
+    except ValueError as erro:
+        c._avisar(str(erro).capitalize() + ".")
+        return
+    _feito(c, f"{n} cores aplicadas. Para a legenda: Documentação, Cores e legenda" if n else "Ambientes de volta à cor de sempre")
 
 
 def simbolos_das_luminarias(c):
@@ -294,8 +327,11 @@ def grupos(c):
         ("Texto", [um("texto", "Texto"), um("chamada", "Chamada"),
                    ("Localizar e substituir texto…", "Localizar", "localizar", lambda: substituir(c)),
                    ("Maiúsculas e minúsculas…", "Maiúsculas", "texto", lambda: mudar_caixa(c))]),
-        ("Etiquetas", [um("etiqueta", "Etiqueta"), ("Etiquetar todos…", "Etiquetar\ntodos", "etiquetas", lambda: etiquetar_todos(c)),
-                       ("Atualizar etiquetas, níveis e símbolos", "Atualizar", "girar", lambda: atualizar(c))]),
+        ("Etiquetas", [um("etiqueta", "Etiqueta"), um("etiqueta_material", "Etiqueta de\nmaterial"), ("Etiquetar todos…", "Etiquetar\ntodos", "etiquetas", lambda: etiquetar_todos(c)),
+                       ("Atualizar etiquetas, níveis e símbolos", "Atualizar", "girar", lambda: atualizar(c)),
+                       ("Numerar por regra…", "Numerar", "numerar", lambda: numerar(c))]),
+        ("Ambientes", [("Cores dos ambientes…", "Cores", "cores_ambientes", lambda: cores_dos_ambientes(c)),
+                       um("legenda", "Legenda\nde cores")]),
         ("Detalhe", [um("linha", "Linha"),
                      ("Regiões: hachura e máscara", "Região", "hachura", varios("regiao", "mascara")),
                      ("Isolamento e linha de quebra", "Manta e\nquebra", "isolamento", varios("isolamento", "quebra", "quebra_canto", "prego")),
