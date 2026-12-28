@@ -23,6 +23,7 @@ from core.history import Command, CompoundCommand, DeleteGroupCommand, InsertGro
 from core.layers import Layer
 from core.mesh import PAINT_KEYS, Mesh
 
+from . import acabamentos as AC
 from . import escadas as ES
 from . import formas_parede as FP
 from . import geometria as G
@@ -90,6 +91,8 @@ TIPOS = {
         "teto": None, "interromper": True}),
 }
 TIPOS.update(N.TIPOS)
+for _tipo, _partes in AC.PARTES.items():                    # o material de cada parte; vazio = a cor de fábrica
+    TIPOS[_tipo][3].update({"mat_" + p: "" for p in _partes})
 #: valem para todos os tipos; vazio = o padrão do tipo
 COMUNS = {"nome": "", "cor": "", "camada": "", "reforma": "existente"}
 REFORMA = ("existente", "demolir", "novo")
@@ -940,11 +943,18 @@ def _grupo(d, pecas, camada, matriz):
             cores = {**cores, ("folha" if d["tipo"] == "porta" else "batente"): escolhida}
     malha = Mesh()
     triangulos = set()
-    for faces, nome_cor in pecas:
-        for pts in faces:
+    pecas = list(pecas)
+    for i, (faces, nome_cor) in enumerate(pecas):
+        for k, pts in enumerate(faces):
             f = malha.add_face([QVector3D(*p) for p in pts], [[QVector3D(*p) for p in h] for h in getattr(pts, "furos", ())])
-            # uma camada de composição traz a própria cor
-            f.attrs["color"] = nome_cor if isinstance(nome_cor, tuple) else cores.get(nome_cor) or (*cor, 1.0)
+            parte = getattr(faces, "parte", None)
+            if d["tipo"] == "laje":                         # ``extrusao``: a primeira face é a de baixo, a segunda a de cima
+                parte = "topo" if k == 1 and i == 0 else "base" if k == 0 and i == len(pecas) - 1 else None
+            receita = AC.da_face(d, nome_cor, parte)
+            if receita:
+                AC.pintar(f, receita)
+            else:                       # uma camada de composição traz a própria cor
+                f.attrs["color"] = nome_cor if isinstance(nome_cor, tuple) else cores.get(nome_cor) or (*cor, 1.0)
             if len(pts) == 3:
                 triangulos.add(id(f))
     if d["tipo"] in ("escada", "subregiao", "membrana"):    # o fundo torcido do leque se lê como uma superfície só
@@ -957,6 +967,7 @@ def _grupo(d, pecas, camada, matriz):
         for aresta in malha.edges:
             f, *outras = aresta.faces
             aresta.hidden = len(outras) == 1 and f.attrs["color"] == outras[0].attrs["color"] \
+                and f.attrs.get("mat") == outras[0].attrs.get("mat") \
                 and QVector3D.dotProduct(f.normal(), outras[0].normal()) > 0.9999
         if FP.forma(d) == FP.CURVA:
             G.alisar_curva(malha)
@@ -1111,6 +1122,7 @@ def _novo_dado(cena, tipo, extra):
         N.preparar_ambiente(d)
     elif tipo in PREPARAR:
         PREPARAR[tipo](cena, d, tuple(extra))
+    AC.aceitar(cena, d)
     return d
 
 
@@ -1381,24 +1393,39 @@ def inserir_janela_de_canto(cena, historia, parede, ponto, **extra):
 _REPINTAM = {"cor", "estrutura", "composicao", "perfil", "peca", "modelo_luminaria", "classe_rev"}
 
 
+def _igual(a, b):
+    """A cor relida do arquivo pode vir em lista."""
+    return a == b or isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)) and list(a) == list(b)
+
+
 def _manter(velho, novo, mudancas=()):
     """O elemento refeito continua oculto, travado, com o nome, o material, as propriedades IFC e a pintura que tinha."""
     d, trocou = dados(novo), _REPINTAM & set(mudancas)
+    vestiu = any(k.startswith("mat_") for k in mudancas)
     # o que o filtro de reforma escondeu, ele mesmo decide de novo
     novo.hidden = velho.hidden and not velho.ext.get("archbim_oculto")
     for campo in ("locked", "casts_shadows", "receives_shadows"):
         setattr(novo, campo, getattr(velho, campo))
-    if not trocou:
+    if not (trocou or vestiu):
         novo.material = velho.material
     if not (d.get("nome") or "nome" in mudancas or trocou):
         novo.name = velho.name
     if isinstance(velho.ifc, dict):
         novo.ifc = {**novo.ifc, **({k: v for k, v in velho.ifc.items() if not (trocou and k == "class")}), "name": novo.name}
     if d["tipo"] in ("parede", "laje", "pilar", "viga") and not trocou:
-        de_fabrica = [f.attrs for f in novo.mesh.faces]
-        if any(not any(all(f.attrs.get(k) == a.get(k) for k in PAINT_KEYS) for a in de_fabrica)
-               for f in velho.mesh.faces if not f.attrs.get("junta")):
+        novas = [(f, dict(f.attrs)) for f in novo.mesh.faces]
+        fabrica = [a for _f, a in novas]
+        if vestiu:                                          # o material de antes não é pintura feita à mão
+            fabrica += [*AC.receitas(dados(velho)), {"color": _rgba(d.get("cor"), (*TIPOS[d["tipo"]][2], 1.0))}]
+
+        def a_mao(attrs):
+            return not any(all(_igual(attrs.get(k), a.get(k)) for k in PAINT_KEYS) for a in fabrica)
+        if any(a_mao(f.attrs) for f in velho.mesh.faces if not f.attrs.get("junta")):
             juntas._manter_pintura(velho.mesh, novo.mesh, longe=True)
+            for f, a in novas if vestiu else ():
+                if not a_mao(f.attrs):
+                    f.attrs.clear()
+                    f.attrs.update(a)
 
 
 def editar(cena, historia, grupo, **mudancas):
@@ -1410,6 +1437,7 @@ def editar(cena, historia, grupo, **mudancas):
     antigo = dados(grupo)
     # elemento gravado por versão anterior não tem os parâmetros novos: vale o padrão
     d = {**{k: v for k, v in TIPOS[antigo["tipo"]][3].items() if v is not None}, **antigo, **mudancas}
+    AC.aceitar(cena, d)
     desnivel = d.pop("desnivel", None)
     if desnivel is not None:
         if len(d["pontos"]) != 2:

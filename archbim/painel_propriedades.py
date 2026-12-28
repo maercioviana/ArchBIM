@@ -34,7 +34,7 @@ def grupo_de(chave):
         return "Identidade"
     if chave in _RESTRICOES:
         return "Restrições"
-    if chave in _MATERIAIS:
+    if chave in _MATERIAIS or chave.startswith("mat_"):
         return "Materiais e acabamentos"
     return "Dimensões" if any(p in chave for p in _DIMENSOES) else "Construção"
 

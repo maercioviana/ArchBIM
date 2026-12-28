@@ -57,6 +57,7 @@ from . import aba_massa
 from . import aba_anotar
 from . import aba_telhados
 from . import aba_modelagem, aba_passeio
+from . import acabamentos as AC
 from . import anotacao as AN
 from . import reforma
 from . import vista as VT
@@ -73,6 +74,7 @@ from .localizar import JanelaLocalizar
 from .mapas import Mapas
 from .painel_propriedades import Painel as PainelPropriedades
 from .materiais import DialogoMateriais
+from .painel_materiais import PainelMateriais
 from .tempo import JanelaTempo
 
 CORTE_PLANTA = "Planta ArchBIM"
@@ -485,13 +487,16 @@ class Casca:
         # arrumação guardada antes da 0.29 não conhece a faixa e a jogava no meio das outras barras
         self.janela.insertToolBar(self.barra_padrao, self.barra_faixa)
         self.janela.insertToolBarBreak(self.barra_padrao)
-        if "ab_propriedades".encode("utf-16-be") not in bytes(estado):      # arrumação anterior à 0.30
-            prop, bib = self.docks["prop"], self.docks["bib"]
-            prop.setFloating(False)
-            self.janela.addDockWidget(self.janela.dockWidgetArea(bib) or Qt.RightDockWidgetArea, prop)
-            self.janela.tabifyDockWidget(bib, prop)
-            prop.show()
-            prop.raise_()
+        # a arrumação guardada antes da 0.43 não conhece Materiais, nem a de antes da 0.30, Propriedades
+        for nome, novo in (("ab_materiais", self.dock_materiais), ("ab_propriedades", self.docks["prop"])):
+            if nome.encode("utf-16-be") in bytes(estado):
+                continue
+            bib = self.docks["bib"]
+            novo.setFloating(False)
+            self.janela.addDockWidget(self.janela.dockWidgetArea(bib) or Qt.RightDockWidgetArea, novo)
+            self.janela.tabifyDockWidget(bib, novo)
+            novo.show()
+            self.docks["prop"].raise_()
         self._acoplaveis_de_novo()
         return True
 
@@ -551,6 +556,10 @@ class Casca:
         nav = self._dock("Navegador", "ab_navegador", self.abas_navegador, Qt.RightDockWidgetArea)
         bib = self._dock("Biblioteca", "ab_biblioteca", painel, Qt.RightDockWidgetArea)
         w.splitDockWidget(nav, bib, Qt.Vertical)
+        AC.do_projeto = lambda: self.cena.materials
+        self.materiais = PainelMateriais(self)
+        self.dock_materiais = self._dock("Materiais", "ab_materiais", self.materiais, Qt.RightDockWidgetArea)
+        w.tabifyDockWidget(bib, self.dock_materiais)
         ref = self._dock("Reforma", "ab_reforma", self._paleta_reforma(), Qt.RightDockWidgetArea)
         w.tabifyDockWidget(bib, ref)
         self.propriedades = PainelPropriedades(self)
@@ -963,6 +972,7 @@ class Casca:
         self.menus_proprios = {}
         for aba, grupos in (("Telhados", aba_telhados.grupos(self)),
                             ("Massa e terreno", aba_massa.grupos(self)),
+                            ("Materiais", self._aba_materiais()),
                             ("Documentação", aba_anotar.grupos(self)),
                             ("Integração", aba_integracao.grupos(self)),
                             ("Modelagem 3D", aba_modelagem.grupos(self)),
@@ -981,6 +991,23 @@ class Casca:
                         "Arquivo/Nova Janela"):
             if caminho in self.menus:
                 self.menus[caminho].setVisible(False)
+
+    def _aba_materiais(self):
+        def no_painel(fn):
+            return lambda: (self.painel_de_materiais(), self.materiais._tentar(fn))
+        m = self.materiais
+        return [("Biblioteca", [("Painel de materiais", "Materiais", "materiais", self.painel_de_materiais),
+                                ("Novo material", "Novo\nmaterial", "material_novo", no_painel(m.novo)),
+                                ("Guardar o material na sua biblioteca", "Guardar na\nbiblioteca", "pasta",
+                                 no_painel(m.na_biblioteca))]),
+                ("Aplicar", [("Aplicar o material à seleção", "Aplicar à\nseleção", "aplicar", no_painel(m.aplicar)),
+                             ("Retirar o material da seleção", "Retirar", "apagar",
+                              no_painel(lambda: m.aplicar(retirar=True)))])]
+
+    def painel_de_materiais(self):
+        self.dock_materiais.show()
+        self.dock_materiais.raise_()
+        self.materiais.atualizar()
 
     def _montar_aba(self, menu, grupos):
         """Põe os comandos no menu e devolve [(grupo, [QAction])] para a faixa.
@@ -1282,6 +1309,7 @@ class Casca:
         estado = (tipo, tuple(sorted(map(id, self.selecionados))), id(self.cena), self.cena.version, json.dumps(pavs),
                   len(self.cena.section_planes), tuple(v.name for v in self.cena.saved_views),
                   tuple((c.name, len(c.frames)) for c in self.cena.compositions))
+        self.materiais.atualizar()
         if estado == self._visto:
             self.propriedades.atualizar()
             return
@@ -1289,6 +1317,7 @@ class Casca:
         aberto = (id(self.cena), getattr(self.janela, "_current_path", None))
         if aberto != self._projeto_aberto:
             self._projeto_aberto = aberto
+            AC.ao_abrir(self.cena)
             if aberto[1]:
                 aba_integracao.conferir(self)
         self.janela.viewport.archbim_linhas_finas = self.acao_linhas_finas.isChecked()

@@ -33,6 +33,7 @@ _CAIBRO = (0.72, 0.52, 0.30, 1.0)
 _TERCA = (0.60, 0.42, 0.24, 1.0)
 _TESOURA = (0.50, 0.34, 0.20, 1.0)
 _CAPA = (0.55, 0.24, 0.17, 1.0)
+MADEIRAS = (_RIPA, _CAIBRO, _TERCA, _TESOURA)
 CAPA_UTIL = 0.33         # comprimento útil de uma capa de cumeeira (referência)
 _FOLGA = 0.0005          # entre camadas, para as faces não coincidirem
 _MINIMO = 0.05           # espaçamento menor que isto geraria milhares de peças

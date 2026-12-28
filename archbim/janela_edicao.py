@@ -142,12 +142,14 @@ PAGINAS_VAO = {
               ("Acessórios", "Soleira", ("soleira",)),
               ("Porta e abertura", "Tipo de folha", ("folhas", "visor", "bandeira", "puxador")),
               ("Porta e abertura", "Tipo e ângulo de abertura", ("abertura", "sentido", "graus")),
-              ("Acessórios", "Guarnição", ("guarnicao", "guarnicao_lado"))),
+              ("Acessórios", "Guarnição", ("guarnicao", "guarnicao_lado")),
+              ("Materiais", "Materiais", ("mat_folha", "mat_batente", "mat_vidro", "mat_ferragem", "mat_pedra"))),
     "janela": (("Janela e abertura", "Caixilho e folhas", ("batente", "folhas", "travessas")),
                ("Janela e abertura", "Tipo e ângulo de abertura", ("esquadria", "sentido", "graus")),
                ("Vão na parede", "Recuo do caixilho", ("recuo_folha",)),
                ("Acessórios", "Peitoril e pingadeira", ("pingadeira",)),
-               ("Acessórios", "Guarnição", ("guarnicao", "guarnicao_lado")))}
+               ("Acessórios", "Guarnição", ("guarnicao", "guarnicao_lado")),
+               ("Materiais", "Materiais", ("mat_batente", "mat_vidro", "mat_pedra")))}
 
 
 class VistasVao(QWidget):

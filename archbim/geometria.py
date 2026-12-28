@@ -78,6 +78,14 @@ def _mais(a, b):
     return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
 
 
+class Faces(list):
+    """Faces de um lado do elemento: ``parte`` diz qual, para o material dele."""
+
+    def __init__(self, faces, parte):
+        super().__init__(faces)
+        self.parte = parte
+
+
 class FaceFurada(list):
     """Contorno de face (lista de pontos) com ``furos``: laços de sentido contrário ao contorno."""
 
@@ -291,7 +299,9 @@ def pecas_parede(p):
             for i in range(n if fechada else n - 1):
                 j = (i + 1) % n
                 faces += _planas([ponto(i, k), ponto(j, k), ponto(j, q), ponto(i, q)])
-        pecas.append((faces, cores[k]))
+        (u0, v0), (u1, v1) = perfis[0][k], perfis[0][q]
+        deitada = abs(v0 - v1) < 1e-9 and (v0 < 1e-9 or v0 > alturas[0] - 1e-9)         # a base ou o topo da parede
+        pecas.append((Faces(faces, None if deitada else "externa" if u0 + u1 > 0 else "interna"), cores[k]))
 
     if not fechada:
         if tampas is None:

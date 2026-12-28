@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFormLayout, QLineEdit, QScrollArea, QSpinBox, QStyle, QVBoxLayout, QWidget)
 
+from . import acabamentos as AC
 from . import elementos as E
 from . import formas_parede as FP
 
@@ -84,6 +85,7 @@ ROTULOS = {
     "fundo_gomo": "Fundo dos gomos", "segmentos": "Facetas por volta", "facetas_arco": "Facetas das curvas do perfil",
     "perfil_fechado": "Contorno do perfil fechado", "suave": "Superfície lisa", "inclinacao_eixo": "Inclinação do eixo", "classe_rev": "Classificação",
 }
+ROTULOS.update({"mat_" + p: "Material" if p == "corpo" else f"Material: {n}" for p, n in AC.NOMES_PARTE.items()})
 INTEIROS = {"folhas": (1, 8), "travessas": (0, 8), "numero_degraus": (0, 200), "patamar_apos": (0, 200), "degraus_leque": (0, 20),
             "barras": (1, 20), "andares": (1, 200), "quantidade": (0, 500), "pcd": (0, 500), "paineis": (2, 40),
             "gomos": (0, 200), "segmentos": (3, 360), "facetas_arco": (1, 48)}
@@ -103,6 +105,15 @@ def opcoes(chave, tipo=None):
 
 def campo(chave, padrao, valor, tipo=None):
     """(widget, ler, sinal) para um parâmetro."""
+    if chave.startswith("mat_"):
+        c = QComboBox()
+        c.addItem("(de fábrica)", "")
+        for nome in AC.nomes(AC.do_projeto()):
+            c.addItem(nome, nome)
+        if valor and c.findData(valor) < 0:
+            c.addItem(valor, valor)
+        c.setCurrentIndex(max(c.findData(valor), 0))
+        return c, c.currentData, c.currentIndexChanged
     escolhas = opcoes(chave, tipo)
     if escolhas:
         c = QComboBox()

@@ -35,7 +35,7 @@ FOLGA = 0.02
 #: dois pontos a menos disto são o mesmo
 _PERTO = 1e-3
 #: dados novos que mudam o sólido: só contam na assinatura quando existem, para não refazer os projetos antigos
-_SO_SE_HOUVER = ("espessura_fim", "forma_planta")
+_SO_SE_HOUVER = ("espessura_fim", "forma_planta", "mat_corpo", "mat_externa", "mat_interna")
 #: chamada com (cena, paredes movidas, vizinhas novas) quando um movimento põe uma parede sobre outra
 AO_ENCOSTAR = None
 
@@ -477,7 +477,7 @@ class _Plano:
         self.forma = self.no_plano(face)
         self.lo, self.hi = pts.min(0) - _PERTO, pts.max(0) + _PERTO
         cor = face[2].get("color")
-        self.cor = tuple(round(c, 3) for c in cor) if cor is not None else None
+        self.cor = (*(round(c, 3) for c in cor), face[2].get("mat")) if cor is not None else None
 
     def _2d(self, pts):
         r = np.asarray(pts) - self.origem
