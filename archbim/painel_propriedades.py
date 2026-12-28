@@ -170,6 +170,8 @@ class Painel(QWidget):
     def _mudou_na_ferramenta(self, tipo, chave, valor):
         c = self.casca
         c.parametros[tipo][chave] = valor
+        if chave in ("composicao", "perfil") and tipo in ("parede", "laje"):
+            c.esquecer_montagem(tipo)
         if chave == "modelo":
             c._medidas_do_modelo(valor)
         elif chave == "material" and tipo == "escada":

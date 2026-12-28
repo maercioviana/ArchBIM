@@ -83,14 +83,14 @@ def _cruzam(a, b, c, d):
     return lado(a, b, c) * lado(a, b, d) < -1e-9 and lado(c, d, a) * lado(c, d, b) < -1e-9
 
 
-def validar(perfil):
+def validar(perfil, limite=2000):
     """O contorno encostado em x = 0 e y = 0, sem pontos repetidos; erro se não fecha uma figura."""
     try:
         pts = [[float(x), float(y)] for x, y in perfil]
     except (TypeError, ValueError):
         raise ValueError("o perfil tem um ponto inválido") from None
-    if not all(math.isfinite(v) and abs(v) < 2000 for p in pts for v in p):
-        raise ValueError("o perfil passa de 2 metros ou tem um valor inválido")
+    if not all(math.isfinite(v) and abs(v) < limite for p in pts for v in p):
+        raise ValueError(f"o perfil passa de {limite / 1000:g} metros ou tem um valor inválido")
     pts = [p for i, p in enumerate(pts) if math.dist(p, pts[i - 1]) > 0.05]
     n = len(pts)
     for i in range(n):

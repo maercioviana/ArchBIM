@@ -35,7 +35,8 @@ FOLGA = 0.02
 #: dois pontos a menos disto são o mesmo
 _PERTO = 1e-3
 #: dados novos que mudam o sólido: só contam na assinatura quando existem, para não refazer os projetos antigos
-_SO_SE_HOUVER = ("espessura_fim", "forma_planta", "mat_corpo", "mat_externa", "mat_interna")
+_SO_SE_HOUVER = ("espessura_fim", "forma_planta", "mat_corpo", "mat_externa", "mat_interna",
+                 "camadas_def", "perfil_def", "saliencias")
 #: chamada com (cena, paredes movidas, vizinhas novas) quando um movimento põe uma parede sobre outra
 AO_ENCOSTAR = None
 
@@ -71,6 +72,9 @@ class Parede:
         self.t = d["espessura"]
         #: a seção em pé: só a parede de perfil complexo não é um retângulo
         self.perfil = d.get("perfil") if d.get("estrutura") == "perfil complexo" else None
+        proprias = [d[c] for c in ("perfil_def", "saliencias") if d.get(c) and (c == "saliencias" or self.perfil)]
+        if proprias:
+            self.perfil = f"{self.perfil or ''} {proprias}"
         self.forma, self.t_fim = FP.forma(d), d.get("espessura_fim") or 0.0
         if self.t_fim:                                    # as faces não são paralelas: o canto nunca é meia-esquadria
             self.perfil, self.ts = f"trapezoidal {self.id}", (self.t, self.t_fim)
@@ -294,6 +298,7 @@ class _Uniao:
     def __init__(self, cena, todas, viz):
         self.todas, self.viz = todas, viz
         self.telhados = [(d, m) for _g, d, m in E._telhados(cena)]
+        self.vaos = _vaos_das_saliencias(cena)
         com_vaos = {d.get("parede") for _g, d in E.todos(cena) if d["tipo"] in E.VAOS}
         self.ordem = {}
         for p in todas.values():
@@ -307,7 +312,7 @@ class _Uniao:
 
     def assinatura(self, ident):
         """O que define o sólido desta parede, nas coordenadas dela; vazia se está sozinha."""
-        if not self.viz[ident]:
+        if not self.viz[ident] and not self.vaos.get(ident):
             return ""
         eu = self.todas[ident]
         volta = np.linalg.inv(eu.m)
@@ -327,6 +332,9 @@ class _Uniao:
                            [p.d.get(c) for c in ("estrutura", "composicao", "perfil", "cor", "forma_topo",
                                                  "altura_pico", "cotas")]
                           + [(c, p.d[c]) for c in _SO_SE_HOUVER if p.d.get(c)]))
+            if self.vaos.get(i):
+                partes.append([[[round(float(v), 3) + 0.0 for v in volta[:3, :3] @ q + volta[:3, 3]] for q in cantos]
+                               for cantos, _n in self.vaos[i]])
         coberturas = [(d["id"], d["pontos"], d["z"], d.get("base"), d.get("inclinacao"), list(m.data()))
                       for d, m in self.telhados]
         return hashlib.sha1(repr((partes, coberturas)).encode()).hexdigest()
@@ -336,7 +344,10 @@ class _Uniao:
         d = dict(p.d)
         if pontas:
             d["pontas"] = {k: [tuple(volta[:2, :2] @ np.array(q) + volta[:2, 3]) for q in r] for k, r in pontas.items()}
-        return recorte.recortar(E._solido(d, p.g.layer, p.g.xform), self.telhados)
+        grupo = recorte.recortar(E._solido(d, p.g.layer, p.g.xform), self.telhados)
+        if self.vaos.get(p.id):
+            grupo = _descontar(grupo, [_levar(_faca_do_vao(p, *v), volta) for v in self.vaos[p.id]], com_cor=True) or grupo
+        return grupo
 
     def inteira(self, ident):
         """O grupo com as pontas no lugar, ainda sem descontar as vizinhas."""
@@ -426,6 +437,34 @@ class _Uniao:
         return malha
 
 
+def _vaos_das_saliencias(cena):
+    """{parede: [(contorno do vão, normal)]}: com saliências a face não é uma só, e o vão sai do sólido."""
+    donas = {d["id"] for _g, d in E.todos(cena) if d["tipo"] == "parede" and d.get("saliencias")}
+    saida = {}
+    for g, d in E.todos(cena) if donas else ():
+        if d["tipo"] in E.VAOS and d["parede"] in donas:
+            cantos = np.array([p.toTuple() for p in openings.footprint(g)])
+            n = np.cross(cantos[1] - cantos[0], cantos[2] - cantos[0])
+            saida.setdefault(d["parede"], []).append((cantos, n / np.linalg.norm(n)))
+    return saida
+
+
+def _faca_do_vao(p, cantos, normal):
+    """O vão de um lado ao outro da parede ``p``, saliências incluídas, com a cor da face de fora."""
+    folga = 0.01 + max(s["profundidade"] for s in p.d["saliencias"])
+    receita = E.AC.da_face(p.d, G.camadas("parede", p.d)[0][2] if p.d.get("estrutura") == "composta" else None, "externa")
+    tinta = Mesh().add_face([QVector3D(0, 0, 0), QVector3D(1, 0, 0), QVector3D(0, 1, 0)])
+    if receita:
+        E.AC.pintar(tinta, receita)
+    else:
+        cor = p.d.get("cor") or p.g.mesh.faces[0].attrs.get("color")
+        tinta.attrs["color"] = E._rgba(cor, None) if isinstance(cor, str) else cor
+    frente, fundo = cantos + normal * folga, cantos - normal * (p.t + folga)
+    faces = [frente, fundo[::-1]] + [np.array([fundo[i], fundo[(i + 1) % len(cantos)], frente[(i + 1) % len(cantos)], frente[i]])
+                                     for i in range(len(cantos))]
+    return [(f, [], tinta.attrs) for f in faces]
+
+
 def _no_mundo(malha, m):
     return _levar([(np.array([v.toTuple() for v in f.vertices]), [np.array([v.toTuple() for v in h]) for h in f.holes],
                     f.attrs) for f in malha.faces], m)
@@ -442,7 +481,7 @@ def _caixa(faces):
     return pts.min(0), pts.max(0)
 
 
-def _descontar(grupo, facas):
+def _descontar(grupo, facas, com_cor=False):
     """O grupo sem o volume das ``facas`` (faces nas coordenadas dele); None se nada muda, some ou não é sólido."""
     fontes = solids._Sources()
     try:
@@ -450,8 +489,9 @@ def _descontar(grupo, facas):
         antes = corpo.volume()
         for i, faces in enumerate(facas, 1):
             malha = Mesh()
-            for contorno, furos, *_ in faces:
-                malha.add_face([QVector3D(*q) for q in contorno], [[QVector3D(*q) for q in h] for h in furos])
+            for contorno, furos, *attrs in faces:
+                f = malha.add_face([QVector3D(*q) for q in contorno], [[QVector3D(*q) for q in h] for h in furos])
+                f.attrs.update(copy.deepcopy(attrs[0]) if com_cor else {})
             corpo = corpo - solids._to_manifold(Group(malha, name="vizinha"), fontes, i)
     except solids.SolidError:
         return None
@@ -634,8 +674,12 @@ class RefazerParedes(history.Command):
 
 def _estado(cena):
     """(paredes, vizinhanças) da cena, guardado enquanto nenhuma parede muda."""
-    chave = tuple((g.uid, id(g.mesh), id(d), tuple(E._matriz(g).data())) for g, d in E.todos(cena)
-                  if d["tipo"] == "parede")
+    vaos = {}
+    for g, d in E.todos(cena):
+        if d["tipo"] in E.VAOS:
+            vaos.setdefault(d["parede"], []).append((g.uid, id(d), tuple(E._matriz(g).data())))
+    chave = tuple((g.uid, id(g.mesh), id(d), tuple(E._matriz(g).data()), *(vaos.get(d["id"], ()) if d.get("saliencias") else ()))
+                  for g, d in E.todos(cena) if d["tipo"] == "parede")
     guardado = getattr(cena, "_archbim_juntas", None)
     if guardado is None or guardado[0] != chave:
         todas = paredes(cena)

@@ -29,6 +29,7 @@ from . import formas_parede as FP
 from . import geometria as G
 from . import guarda as GD
 from . import molduras as M
+from . import montagem as MO
 from . import novos as N
 from . import objetos as O
 from . import recorte
@@ -42,7 +43,7 @@ VAOS = ("porta", "janela")
 TIPOS = {
     "parede": ("Parede", "IfcWall", (0.86, 0.84, 0.80), {
         "espessura": 0.15, "altura": None, "referencia": "eixo", "elevacao": 0.0, "fechada": False,
-        "estrutura": "básica", "composicao": "alvenaria rebocada 15", "perfil": "com rodapé", "forma_topo": "reto",
+        "estrutura": "básica", "composicao": "alvenaria rebocada 15", "perfil": "com rodapé", "camadas_def": [], "perfil_def": {}, "saliencias": [], "forma_topo": "reto",
         "altura_pico": 4.0, "unir": True, "espessura_fim": 0.0}),
     "porta": ("Porta", "IfcDoor", (0.55, 0.36, 0.20), {
         "largura": 0.80, "altura": 2.10, "peitoril": 0.0, "folhas": 1, "abertura": "de abrir", "sentido": "esquerda",
@@ -59,7 +60,7 @@ TIPOS = {
         "secao": "retangular", "largura": 0.15, "profundidade": 0.40, "topo": None, "alma": 0.0056, "mesa": 0.0085,
         "referencia": "eixo", "estrutura": "básica", "composicao": "laminada 3 lamelas"}),
     "laje": ("Laje", "IfcSlab", (0.78, 0.78, 0.76), {"espessura": 0.12, "nivel": 0.0, "plano": "topo",
-        "estrutura": "básica", "composicao": "piso + contrapiso + concreto 17"}),
+        "estrutura": "básica", "composicao": "piso + contrapiso + concreto 17", "camadas_def": []}),
     "telhado": ("Telhado", "IfcRoof", (0.70, 0.34, 0.24), {
         "forma": "duas águas", "inclinacao": 30.0, "montagem": "completo", "telha": "cerâmica romana",
         "tesoura": "nenhuma", "beiral": 0.40, "cumeeira": "automática", "espessura": 0.10, "base": None,
@@ -166,7 +167,7 @@ def _preparar_anotacao(cena, d, pedidos):
 
 #: tipo -> função(cena, dados, mudanças pedidas) chamada ao criar e ao editar
 PREPARAR = {"massa": N.preparar_massa, "rampa": lambda _cena, d, pedidos: _guarda_embutida(d, pedidos), "luminaria": _preparar_luminaria,
-            "anotacao": _preparar_anotacao}
+            "anotacao": _preparar_anotacao, "parede": MO.preparar, "laje": MO.preparar}
 
 
 def _preparar_moldura(d, mudou=()):
@@ -1085,7 +1086,7 @@ def _vao(parede, d):
     m.setColumn(2, QVector4D(nx, ny, 0, 0))
     m.setColumn(3, QVector4D(ox, oy, pd["z"] + pd.get("elevacao", 0.0) + apoio + d["peitoril"], 1))
     g = _grupo(d, getattr(G, d["tipo"])(d), d.get("camada") or parede.layer, parede.xform * m)
-    openings.set_ext_entry(g, {"on": True})
+    openings.set_ext_entry(g, {"on": not pd.get("saliencias")})      # com saliências, quem abre o vão é ``juntas``
     return g
 
 

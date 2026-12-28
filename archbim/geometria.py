@@ -48,6 +48,8 @@ COMPOSICOES = {
 
 
 def camadas(tipo, p):
+    if p.get("camadas_def"):                                # montagem própria (``montagem.py``)
+        return tuple((c["nome"], c["espessura"], c.get("receita") or tuple(c["cor"]), c["nucleo"]) for c in p["camadas_def"])
     nomes = COMPOSICOES[tipo]
     return nomes.get(p.get("composicao")) or next(iter(nomes.values()))
 
@@ -68,6 +70,99 @@ def _com_capa(t, h):
 
 #: perfis complexos de parede: (t, h) -> contorno (u para a esquerda do traçado, v a partir da base)
 PERFIS_PAREDE = {"com rodapé": _com_rodape, "talude (base larga)": _talude, "com capa no topo": _com_capa}
+
+
+def _contorno_proprio(p):
+    """O contorno desenhado na janela de montagem: o que está acima do meio sobe junto com o topo da parede."""
+    ref = p["perfil_def"]["altura"] / 1000
+    pts = [(x / 1000, y / 1000) for x, y in p["perfil_def"]["pontos"]]
+    meio = max(x for x, _y in pts) / 2
+
+    def desenho(_t, h):
+        novos = [(x - meio, y + h - ref if y > ref / 2 else y) for x, y in pts]
+        if max((y for _x, y in novos if y <= ref / 2), default=0.0) >= min(y for (_x, y), (_z, v) in zip(novos, pts) if v > ref / 2):
+            raise ValueError("a altura é pequena demais para este contorno")
+        return novos if sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(novos, novos[1:] + novos[:1])) < 0 else novos[::-1]
+    return desenho
+
+
+def _com_saliencias(p, t, alturas, corpo):
+    """(perfis por estação, cores e partes das arestas, tampas) da seção ``corpo`` com as saliências e os frisos.
+
+    ``corpo``: [(contorno, cor)] na altura da primeira estação. Os pontos que sobram do contorno, no fim de cada
+    perfil, só servem às tampas, que são [(índices, cor)].
+    """
+    from shapely import set_precision, union_all
+    from shapely.geometry import Point, Polygon
+    h, fino = alturas[0], 1e-6
+    regioes = [(set_precision(Polygon(c), fino), cor, True) for c, cor in corpo]
+    sobem = {round(v, 6) for c, _cor in corpo for _u, v in c if v > h / 2}
+    for s in p["saliencias"]:
+        fundo, alto = s["profundidade"], s["altura"]
+        _positivo(altura_da_saliencia=alto, profundidade_da_saliencia=fundo)
+        lado = 1 if s["lado"] == "externa" else -1
+        v0 = s["distancia"] if s["de"] == "base" else h - s["distancia"] - alto
+        if v0 < -fino or v0 + alto > h + fino:
+            raise ValueError(f"{s['tipo']} fora da altura da parede: confira a distância e a altura")
+        contorno = s.get("contorno") or [(0, 0), (1, 0), (1, 1), (0, 1)]
+        if s["tipo"] == "friso":
+            if fundo > t - 0.005:
+                raise ValueError("o friso precisa ser mais raso que a parede")
+            u = lado * (t / 2 - fundo)
+            fora = set_precision(Polygon([(u, v0), (lado * 10, v0), (lado * 10, v0 + alto), (u, v0 + alto)]), fino)
+            regioes = [(r.difference(fora, grid_size=fino), cor, seu) for r, cor, seu in regioes]
+        else:
+            chapa = Polygon([(lado * (t / 2 + x * fundo), v0 + y * alto) for x, y in contorno])
+            miolo = Polygon([(0, v0), (lado * t / 2, v0), (lado * t / 2, v0 + alto), (0, v0 + alto)])
+            nova = union_all([chapa, miolo], grid_size=fino).difference(
+                union_all([r for r, *_ in regioes], grid_size=fino), grid_size=fino)
+            cor = s.get("receita")
+            regioes.append((nova, cor or corpo[0 if lado > 0 else -1][1], not cor))
+        if s["de"] == "topo":
+            sobem |= {round(v0 + y * alto, 6) for y in (0, 1, *(y for _x, y in contorno))}
+    todo = union_all([r for r, *_ in regioes], grid_size=fino)
+    if todo.geom_type != "Polygon" or todo.interiors:
+        raise ValueError("as saliências e os frisos deixam um pedaço solto ou um vazio dentro da parede")
+    regioes = [(q, cor, seu) for r, cor, seu in regioes for q in getattr(r, "geoms", [r])
+               if q.geom_type == "Polygon" and q.area > 1e-8]
+    pontos = {(round(u, 6), round(v, 6)) for q in (todo, *(r for r, *_ in regioes)) for u, v in q.exterior.coords}
+
+    def anel(q):
+        """O contorno, no sentido das outras seções, com os cantos dos vizinhos que caem nas suas arestas."""
+        c = [(round(u, 6), round(v, 6)) for u, v in q.exterior.coords[:-1]]
+        if q.exterior.is_ccw:
+            c = c[::-1]
+        saida = []
+        for a, b in zip(c, c[1:] + c[:1]):
+            d = math.dist(a, b)
+            no_meio = []
+            for k in pontos:
+                ao_longo = ((k[0] - a[0]) * (b[0] - a[0]) + (k[1] - a[1]) * (b[1] - a[1])) / d
+                fora = abs((k[0] - a[0]) * (b[1] - a[1]) - (k[1] - a[1]) * (b[0] - a[0])) / d
+                if 2 * fino < ao_longo < d - 2 * fino and fora < 2 * fino:
+                    no_meio.append((ao_longo, k))
+            saida += [a, *(k for _d, k in sorted(no_meio))]
+        return saida
+
+    fora = anel(todo)
+    lista = fora + sorted(pontos - set(fora))
+    onde = {k: i for i, k in enumerate(lista)}
+    tampas = [([onde[k] for k in anel(q)], cor) for q, cor, _seu in regioes]
+    cores, partes = [], []
+    for a, b in zip(fora, fora[1:] + fora[:1]):
+        meio = Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        _q, cor, seu = min(regioes, key=lambda r: r[0].distance(meio))
+        deitada = abs(a[1] - b[1]) < 1e-9 and (a[1] < 1e-9 or a[1] > h - 1e-9)
+        cores.append(cor)
+        partes.append(None if deitada or not seu else "externa" if meio.x > 0 else "interna")
+    alturas_v = sorted({v for _u, v in lista})
+    perfis = []
+    for a in alturas:
+        novo = {v: v + (a - h if v in sobem else 0.0) for v in alturas_v}
+        if any(novo[y] - novo[x] < 1e-6 for x, y in zip(alturas_v, alturas_v[1:])):
+            raise ValueError("a saliência ou o friso não cabe na parte mais baixa da parede")
+        perfis.append([(u, novo[v]) for u, v in lista])
+    return perfis, cores, partes, tampas
 
 
 def _sub(a, b):
@@ -243,11 +338,18 @@ def pecas_parede(p):
 
     estrutura = p.get("estrutura", "básica")
     cores = []           # uma por aresta do perfil
+    partes = None
+    if fim and p.get("saliencias"):
+        raise ValueError("a parede trapezoidal não recebe saliências nem frisos")
     if estrutura == "perfil complexo":
-        desenho = PERFIS_PAREDE.get(p.get("perfil")) or _com_rodape
+        desenho = _contorno_proprio(p) if p.get("perfil_def") else PERFIS_PAREDE.get(p.get("perfil")) or _com_rodape
         perfis = [desenho(t, a) for a in alturas]
         cores = [None] * len(perfis[0])
         tampas = None
+        if p.get("saliencias"):
+            if forma != "reto":
+                raise ValueError("saliências em perfil complexo valem para parede de topo reto")
+            perfis, cores, partes, tampas = _com_saliencias(p, t, alturas, [(perfis[0], None)])
     else:
         lista = camadas("parede", p) if estrutura == "composta" else (("", t, None, True),)
         # u cresce para a esquerda; a 1ª camada (externa) fica na face esquerda
@@ -263,6 +365,9 @@ def pecas_parede(p):
             perfis = [[(u * (1 + (fim / t - 1) * i / (n - 1)), v) for u, v in q] for i, q in enumerate(perfis)]
         cores = [tintas[0]] + tintas + [tintas[-1]] + tintas[::-1]
         tampas = (cortes, tintas)
+        if p.get("saliencias"):
+            perfis, cores, partes, tampas = _com_saliencias(p, t, alturas, [
+                ([(a, 0), (a, h), (b, h), (b, 0)], cor) for a, b, cor in zip(cortes, cortes[1:], tintas)][::-1])
 
     desvios = {}
     # ponta unida a outra parede: em vez do esquadro, termina na reta do encontro (ver ``juntas``)
@@ -288,7 +393,7 @@ def pecas_parede(p):
         return (x, y, z + sobe[i] + v)
 
     pecas = []
-    m = len(perfis[0])
+    m = len(cores)
     for k in range(m):
         q = (k + 1) % m
         lateral = forma != "reto" and abs(perfis[0][k][0] - perfis[0][q][0]) < 1e-9
@@ -301,11 +406,15 @@ def pecas_parede(p):
                 faces += _planas([ponto(i, k), ponto(j, k), ponto(j, q), ponto(i, q)])
         (u0, v0), (u1, v1) = perfis[0][k], perfis[0][q]
         deitada = abs(v0 - v1) < 1e-9 and (v0 < 1e-9 or v0 > alturas[0] - 1e-9)         # a base ou o topo da parede
-        pecas.append((Faces(faces, None if deitada else "externa" if u0 + u1 > 0 else "interna"), cores[k]))
+        parte = partes[k] if partes else None if deitada else "externa" if u0 + u1 > 0 else "interna"
+        pecas.append((Faces(faces, parte), cores[k]))
 
     if not fechada:
         if tampas is None:
             pecas.append(([[ponto(0, k) for k in range(m)], [ponto(n - 1, k) for k in reversed(range(m))]], None))
+        elif partes:
+            for quais, cor in tampas:
+                pecas.append(([[ponto(0, k) for k in quais], [ponto(n - 1, k) for k in reversed(quais)]], cor))
         else:
             cortes, tintas = tampas
             # índices do perfil em cada corte: topo e base
@@ -321,7 +430,7 @@ def _parede_poligonal(p, z):
     """O contorno em planta levantado até a altura."""
     from shapely.geometry import Polygon
     pts, plano = [q[:2] for q in p["pontos"]], p.get("forma_topo", "reto") == "reto" and not any(cotas(p))
-    if p.get("estrutura", "básica") != "básica" or p.get("espessura_fim") or not plano:
+    if p.get("estrutura", "básica") != "básica" or p.get("espessura_fim") or p.get("saliencias") or not plano:
         raise ValueError("a parede poligonal é básica, nivelada e de topo reto")
     if not Polygon(pts).is_valid or Polygon(pts).area < 1e-4:
         raise ValueError("o contorno da parede se cruza ou não tem área")

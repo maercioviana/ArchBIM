@@ -101,7 +101,9 @@ NOMES = {"referencia": {"eixo": "centralizada", "face esquerda": "externa", "fac
 def opcoes(chave, tipo=None):
     """Os valores possíveis; composição e estrutura dependem do tipo."""
     if chave == "composicao":
-        return tuple(E.G.COMPOSICOES.get(tipo, E.G.COMPOSICOES["parede"]))
+        return (*E.G.COMPOSICOES.get(tipo, E.G.COMPOSICOES["parede"]), *E.MO.nomes(tipo or "parede", "composta"))
+    if chave == "perfil":
+        return (*E.G.PERFIS_PAREDE, *E.MO.nomes("parede", "perfil complexo"))
     if chave == "estrutura" and tipo == "laje":
         return E.G.ESTRUTURAS_LAJE
     return E.ESCOLHAS.get(chave)
@@ -126,6 +128,8 @@ def campo(chave, padrao, valor, tipo=None):
         c = QComboBox()
         for item in escolhas:
             c.addItem(NOMES.get(chave, {}).get(item, item), item)
+        if chave in ("composicao", "perfil") and valor and valor not in escolhas:       # montagem própria do elemento
+            c.addItem(valor, valor)
         c.setCurrentIndex(max(c.findData(valor), 0))
         return c, c.currentData, c.currentIndexChanged
     if isinstance(padrao, bool):
@@ -171,7 +175,7 @@ class Encaixe(QWidget):
     def __init__(self, valor=None):
         super().__init__(objectName="encaixe")
         self._valor = valor if valor in E.G.ENCAIXES else "centro"
-        self.setFixedSize(34, 34)
+        self.setFixedSize(27, 27)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setCursor(Qt.PointingHandCursor)
         self._descrever()
@@ -215,7 +219,7 @@ class Encaixe(QWidget):
             aceso = nome == self._valor
             p.setPen(Qt.NoPen if aceso else QPen(QColor("#546e7a"), 1))
             p.setBrush(QColor("#c62828" if aceso else "#ffffff"))
-            r = 4.5 if aceso else 2.5
+            r = (4.5 if aceso else 2.5) * (1 if self.width() > 40 else 0.75)
             p.drawEllipse(self._ponto(lado), r, r)
 
 

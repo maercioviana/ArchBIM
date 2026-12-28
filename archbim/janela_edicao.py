@@ -5,7 +5,7 @@ que mostra o que cada medida é. O campo mudado fica marcado até aplicar.
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout,
-                               QLabel, QLineEdit, QListWidget, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+                               QLabel, QLineEdit, QListWidget, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import cotas
 from . import elementos as E
@@ -408,6 +408,10 @@ class JanelaEdicao(QDialog):
         else:
             self.desenho = Desenho(tipo, self.valores)
             lay.addWidget(self.desenho)
+            if tipo in ("parede", "laje"):
+                montar = QPushButton("Editar montagem… (camadas, contorno, saliências e frisos)", autoDefault=False)
+                montar.clicked.connect(lambda _=False: self.casca.editar_montagem())
+                lay.addWidget(montar)
         aviso = QLabel("Os campos mudados ficam em amarelo até Aplicar.")
         aviso.setStyleSheet("color: #666;")
         lay.addWidget(aviso)

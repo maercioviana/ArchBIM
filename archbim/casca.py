@@ -26,7 +26,9 @@ from core.snap import SNAP_TOGGLES, disabled_snap_toggles, set_disabled_snap_tog
 from . import __version__
 from .aguas import DialogoAguas
 from .janela_guarda import DialogoGuardas
+from . import montagem as MO
 from .janela_molduras import DialogoMolduras
+from .janela_montagem import JanelaMontagem
 from . import cortes
 from . import cortes3d
 from . import cotagem
@@ -565,6 +567,7 @@ class Casca:
         self.propriedades = PainelPropriedades(self)
         self.janela_edicao = JanelaEdicao(self)
         self.janela_revolver = None                         # montada no primeiro uso
+        self.janela_montagem = None
         prop = self._dock("Propriedades", "ab_propriedades", self.propriedades, Qt.RightDockWidgetArea)
         w.tabifyDockWidget(bib, prop)
         prop.raise_()                              # embaixo do navegador, os dois à vista
@@ -931,7 +934,9 @@ class Casca:
                                ("Localizar e selecionar por critérios…", "Localizar e\nselecionar", "localizar", self.localizar),
                                ("Converter em BIM…", "Converter\nem BIM", "converter", self.converter_em_bim),
                                ("Apagar elemento selecionado", "Apagar", "apagar", self.apagar)]),
-                ("Paredes", [("Unir paredes (seleção)", "Unir\nparedes", "juncoes", self.unir_paredes),
+                ("Paredes", [("Editar montagem: camadas, contorno, saliências e frisos…", "Editar\nmontagem", "montagem",
+                              self.editar_montagem),
+                             ("Unir paredes (seleção)", "Unir\nparedes", "juncoes", self.unir_paredes),
                              ("Separar paredes (seleção)", "Separar\nparedes", "dividir",
                               lambda: self.unir_paredes(False)),
                              ("Agrupar os selecionados", "Agrupar", "juncoes", self.agrupar),
@@ -1621,6 +1626,8 @@ class Casca:
         def juntar(chave, rotulo, widget, ler, sinal, refaz=False):
             def guardar(*_):
                 destino[chave] = ler()
+                if chave in ("composicao", "perfil") and tipo in ("parede", "laje"):
+                    self.esquecer_montagem(tipo)
                 if refaz:                          # a escolha muda quais campos aparecem
                     self._visto = None
                     QTimer.singleShot(0, self.atualizar)
@@ -1654,6 +1661,8 @@ class Casca:
                 lambda *_: QTimer.singleShot(0, lambda: self.ferramenta(tipo)))
         if tipo == "pilar":
             botao("Planta e corte…", self.planta_e_corte)
+        if tipo in ("parede", "laje"):
+            botao("Montagem…", lambda: self.editar_montagem(None if editando else tipo))
 
         estrutura = valores.get("estrutura", "básica")
         if tipo == "viga" and estrutura != "composta":
@@ -2505,6 +2514,25 @@ class Casca:
         vp.set_active_tool(FerramentaChanfro(self))
         vp.setFocus()
         self.atualizar()
+
+    def esquecer_montagem(self, tipo):
+        """Outra composição ou outro perfil na barra: a ferramenta larga a montagem que trazia."""
+        for chave in MO.CHAVES:
+            if chave in self.parametros[tipo]:
+                self.parametros[tipo][chave] = type(self.parametros[tipo][chave])()
+
+    def editar_montagem(self, tipo=None):
+        """Camadas, contorno, saliências e frisos: das paredes ou lajes selecionadas, ou da ferramenta ``tipo``."""
+        grupos = [g for g in self.cena.selection if (E.dados(g) or {}).get("tipo") in ("parede", "laje")]
+        if self.janela_montagem is None:
+            self.janela_montagem = JanelaMontagem(self)
+        if tipo is None and grupos:
+            d = E.dados(self.selecionado if self.selecionado in grupos else grupos[0])
+            ids = [d["id"]] + [E.dados(g)["id"] for g in grupos if E.dados(g)["tipo"] == d["tipo"] and E.dados(g)["id"] != d["id"]]
+            self.janela_montagem.abrir(d["tipo"], d, ids)
+        else:
+            tipo = tipo or (self.ultimo_tipo if self.ultimo_tipo in ("parede", "laje") else "parede")
+            self.janela_montagem.abrir(tipo, self.parametros[tipo])
 
     def _janela_revolver(self):
         if self.janela_revolver is None:

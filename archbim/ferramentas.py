@@ -668,7 +668,7 @@ class FerramentaBIM(Tool):
                     raise ValueError("escolha a «Espessura no fim» na barra")
                 if self.metodo in ("trapezoidal", "contorno"):      # só existem com estrutura básica e topo reto
                     extra.update(estrutura="básica", forma_topo="reto" if self.metodo == "contorno"
-                                 else extra.get("forma_topo", "reto"))
+                                 else extra.get("forma_topo", "reto"), saliencias=[])
             poligonal = self.metodo in (None, "poligonal", "encadeada", "por pontos", "reta", "trapezoidal")
             sobe = [z - self.alturas[0] for z in self.alturas] if poligonal else []
             if self.tipo in INCLINAVEIS and any(abs(v) > 1e-6 for v in sobe):
