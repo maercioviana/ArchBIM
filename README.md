@@ -4,15 +4,19 @@ Programa livre de modelagem BIM e 3D para arquitetura e construção civil, em p
 
 No ArchBIM você desenha a edificação com elementos paramétricos (paredes, lajes, telhados, escadas) e tira do mesmo modelo as plantas, os cortes, as pranchas, o quantitativo, o orçamento e o cronograma da obra.
 
-Versão atual: 0.40.0. O programa está em desenvolvimento; leia os [limites conhecidos](#limites-conhecidos) antes de usar em projeto real.
+Versão atual: 0.43.0. O programa está em desenvolvimento; leia os [limites conhecidos](#limites-conhecidos) antes de usar em projeto real.
 
 ![Estudo de massa sobre terreno com curvas de nível no ArchBIM](docs/archbim/massa-e-terreno.png)
 
 ## O que ele faz
 
 - Modela paredes, lajes, pilares, vigas, portas, janelas, escadas, rampas, guarda-corpos, paredes cortina e treliças, com 215 itens paramétricos na biblioteca.
+- Desenha paredes retas, curvas, trapezoidais ou por contorno, com camadas, saliências e frisos editados numa janela própria.
+- Aplica materiais com textura e dados técnicos a cada parte dos objetos.
+- Desloca, estende, anexa e copia elementos entre pavimentos.
 - Une as paredes que se encontram, sem linhas no encontro, e mantém cada trecho editável.
 - Chanfra ou arredonda arestas de peças e elementos e cantos de linhas, com raio a partir de 0,5 mm.
+- Cria sólidos de revolução a partir de um perfil.
 - Monta telhados com tesouras, terças, caibros, ripas e telhas, e gera a lista de madeira e telhas.
 - Cria estudos de massa, terreno com curvas de nível e platôs com volumes de corte e aterro.
 - Gera plantas, plantas de forro, elevações e cortes, com cotas automáticas. As pranchas saem em PDF, com carimbos em modelos ABNT de A0 a A4.
@@ -26,6 +30,10 @@ Versão atual: 0.40.0. O programa está em desenvolvimento; leia os [limites con
 | Paredes unidas | Chanfro e boleado |
 | --- | --- |
 | ![Paredes que se encontram sem linhas no encontro](docs/archbim/paredes-unidas.png) | ![Pilares com arestas chanfradas e boleadas](docs/archbim/chanfro.png) |
+
+| Formas de parede | Montagem em camadas |
+| --- | --- |
+| ![Paredes retas, curva, trapezoidal, circular e por contorno](docs/archbim/paredes-formas.png) | ![Janela Editar montagem com as camadas de uma parede](docs/archbim/montagem.png) |
 
 ## Formatos de arquivo
 
@@ -53,6 +61,8 @@ python -m venv .venv
 ## Limites conhecidos
 
 - O IFC e os quantitativos de paredes compostas, oitões e elementos inclinados ainda não foram conferidos.
+- Paredes trapezoidais, por contorno e de perfil complexo não aceitam portas e janelas.
+- Resistência térmica, transmitância, massa e carbono são cálculos preliminares, com valores de referência.
 - Consumos e produtividades do orçamento são estimativas. Confira antes de contratar ou comprar.
 - O ArchBIM não faz cálculo estrutural, e as medidas de guarda-corpos e corrimãos não são verificadas por norma.
 - O chanfro não é descontado dos quantitativos, e a exportação em IFC de peças chanfradas não foi conferida.
