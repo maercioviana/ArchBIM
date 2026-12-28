@@ -14,12 +14,12 @@ from . import cotas
 from . import documentacao as DOC
 from . import elementos as E
 from . import vista as VT
-from .formulario import ROTULOS, campo, campo_de_busca, campos_de, extras_de, filtrar, parametros_de
+from .formulario import ROTULOS, campo, campo_cota, campo_de_busca, campos_de, extras_de, filtrar, parametros_de
 
 PERSONALIZADO = "(personalizado)"
 GRUPOS = ("Restrições", "Dimensões", "Construção", "Materiais e acabamentos", "Identidade", "Dados calculados")
 _RESTRICOES = {"altura", "topo", "base", "teto", "nivel", "elevacao", "peitoril", "referencia", "plano", "lado", "face",
-               "posicao", "inverter_face", "x", "y", "desnivel", "angulo", "direcao", "cota_base", "cota_topo",
+               "posicao", "inverter_face", "x", "y", "desnivel", "angulo", "direcao", "cota_base", "cota_topo", "cota_zero",
                "recuo", "folga_base", "fixacao"}
 _MATERIAIS = {"material", "acabamento", "telha", "telhas", "composicao", "piso", "acab_parede", "forro", "cor", "camadas"}
 _IDENTIDADE = {"nome", "camada", "reforma", "numero"}
@@ -161,6 +161,10 @@ class Painel(QWidget):
             w, ler, sinal = campo(chave, padrao, valores.get(chave, padrao), tipo)
             sinal.connect(lambda _=None, k=chave, f=ler, t=tipo: self._mudou_na_ferramenta(t, k, f()))
             self._linha(linhas, chave, w, ler)
+        if cotas.parametro(tipo) in valores:
+            w, ler, sinal = campo_cota(valores.get("cota_zero"), True)
+            sinal.connect(lambda _=None, f=ler, t=tipo: self._mudou_na_ferramenta(t, "cota_zero", f()))
+            self._linha(linhas, "cota_zero", w, ler)
         self._montar(linhas)
 
     def _mudou_na_ferramenta(self, tipo, chave, valor):
@@ -195,12 +199,8 @@ class Painel(QWidget):
                 self._linha(linhas, chave, w, ler)
         base, topo = cotas.cotas(self.grupos[0])
         for chave, valor in (("cota_base", base), ("cota_topo", topo)) if self.filtro != "anotacao" else ():
-            w = QDoubleSpinBox()
-            w.setRange(-1000, 1000)
-            w.setDecimals(3)
-            w.setSingleStep(0.05)
-            w.setValue(valor)
-            self._linha(linhas, chave, w, w.value, len(todos) > 1)
+            w, ler, _s = campo_cota(valor)
+            self._linha(linhas, chave, w, ler, len(todos) > 1)
         self._montar(linhas, self._calculados(todos))
 
     def _calculados(self, todos):
@@ -252,7 +252,7 @@ class Painel(QWidget):
 
     # ---- montagem ------------------------------------------------------------
     def _linha(self, linhas, chave, w, ler, varios=False):
-        rotulo = {"cota_base": "Base (cota)", "cota_topo": "Topo (cota)"}.get(chave) or ROTULOS[chave]
+        rotulo = ROTULOS[chave]
         linhas.setdefault(grupo_de(chave), []).append((rotulo + (" (vários)" if varios else ""), w))
         self.leitores[chave], self.iniciais[chave], self.widgets[chave] = ler, ler(), w
 
@@ -344,10 +344,7 @@ class Painel(QWidget):
 
     def aplicar(self):
         mudou = {k: f() for k, f in self.leitores.items() if f() != self.iniciais[k] and f() is not None}
-        pedidos = [(q, mudou.pop(k)) for q, k in (("base", "cota_base"), ("topo", "cota_topo")) if k in mudou]
-        # porta e janela usam o «lado»; as cotas vêm depois, sobre o elemento já mudado
-        passos = [mudou] if mudou else []
-        passos += [lambda g, q=q, v=v: cotas.mudanca(g, q, v) for q, v in pedidos]
+        passos = cotas.passos(mudou)
         if passos:
             self._editar(*passos)
 

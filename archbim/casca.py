@@ -63,7 +63,7 @@ from . import reforma
 from . import vista as VT
 from .ferramentas import FUROS, METODOS, MODOS, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
 from .faixa import Faixa
-from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, campos_de, extras_de, parametros_de
+from .formulario import ROTULOS, DialogoParametros, campo as novo_campo, campo_cota, campos_de, extras_de, parametros_de
 from .icones import icone, imagem_programa
 from .janela_chanfro import FerramentaChanfro
 from .janela_info import InfoDoProjeto
@@ -1369,6 +1369,11 @@ class Casca:
                 self.campos_cota = {}
             else:
                 self._campos_de_cota(h)
+        elif tipo and cotas.parametro(tipo) in E.TIPOS[tipo][3]:       # em todas as ferramentas, à vista
+            w, ler, sinal = campo_cota(valores.get("cota_zero"), True)
+            sinal.connect(lambda _=None, d=self.parametros[tipo], f=ler: d.__setitem__("cota_zero", f()))
+            h.addWidget(QLabel("Base ao nível 0:"))
+            h.addWidget(w)
         if tipo in BARRA:
             self._barra_estrutural(h, tipo, valores, editando)
         if tipo in ("telhado", "moldura", "guarda", "cortina", "membrana", "morph", "massa", "subregiao", "divisa", "ambiente") and not editando:
@@ -1721,10 +1726,10 @@ class Casca:
             w.setSingleStep(0.05)
             w.setValue(valor - chao)
             self.campos_cota[qual] = (w, w.value())
-            h.addWidget(QLabel("Base (cota):" if qual == "base" else "Topo (cota):"))
+            h.addWidget(QLabel("Base:" if qual == "base" else "Topo:"))
             h.addWidget(w)
         ref = QComboBox(objectName="cota_ref")
-        ref.addItem("ao zero", "zero")
+        ref.addItem("ao nível 0", "zero")
         ref.addItem("ao pavimento", "pavimento")
         ref.setCurrentIndex(ref.findData(self.ref_cota))
         ref.currentIndexChanged.connect(lambda _=0, c=ref: self._trocar_ref(c.currentData()))

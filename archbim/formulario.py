@@ -86,6 +86,8 @@ ROTULOS = {
     "perfil_fechado": "Contorno do perfil fechado", "suave": "Superfície lisa", "inclinacao_eixo": "Inclinação do eixo", "classe_rev": "Classificação",
 }
 ROTULOS.update({"mat_" + p: "Material" if p == "corpo" else f"Material: {n}" for p, n in AC.NOMES_PARTE.items()})
+ROTULOS.update(cota_base="Base em relação ao nível 0", cota_topo="Topo em relação ao nível 0",
+               cota_zero="Base em relação ao nível 0")
 INTEIROS = {"folhas": (1, 8), "travessas": (0, 8), "numero_degraus": (0, 200), "patamar_apos": (0, 200), "degraus_leque": (0, 20),
             "barras": (1, 20), "andares": (1, 200), "quantidade": (0, 500), "pcd": (0, 500), "paineis": (2, 40),
             "gomos": (0, 200), "segmentos": (3, 360), "facetas_arco": (1, 48)}
@@ -154,6 +156,23 @@ def campo(chave, padrao, valor, tipo=None):
         return None if c.specialValueText() and c.value() == c.minimum() else c.value()
 
     return c, ler, c.valueChanged
+
+
+class _Cota(QDoubleSpinBox):
+    def stepBy(self, n):                        # a seta parte do nível 0, e não do fim da escala
+        self.setValue(0.0) if self.specialValueText() and self.value() == self.minimum() else super().stepBy(n)
+
+
+def campo_cota(valor, vazio=False):
+    """(widget, ler, sinal) de uma cota ao nível 0; ``vazio``: sem número vale a altura do pavimento."""
+    c = _Cota(objectName="cota_zero" if vazio else "cota")
+    c.setDecimals(3)
+    c.setRange(-1000, 1000)
+    c.setSingleStep(0.05)
+    if vazio:
+        c.setSpecialValueText("do pavimento")
+    c.setValue(c.minimum() if valor is None else valor)
+    return c, lambda: None if vazio and c.value() == c.minimum() else c.value(), c.valueChanged
 
 
 def _escolher_cor(linha):

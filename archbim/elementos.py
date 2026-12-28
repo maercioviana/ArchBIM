@@ -1123,6 +1123,11 @@ def _novo_dado(cena, tipo, extra):
     elif tipo in PREPARAR:
         PREPARAR[tipo](cena, d, tuple(extra))
     AC.aceitar(cena, d)
+    if tipo == "moldura":
+        _preparar_moldura(d, tuple(extra))
+    cota = d.pop("cota_zero", None)                         # a base pedida em relação ao nível 0 do projeto
+    if cota is not None and tipo not in VAOS and cotas.parametro(tipo) in d:
+        d.update(cotas.mudanca(_solido(d, ""), "base", cota))
     return d
 
 
@@ -1306,7 +1311,16 @@ def luminaria_na_parede(cena, ponto, z, alcance=0.8):
     return [face.x(), face.y()], math.degrees(math.atan2(v.y(), v.x())) - 90.0
 
 
+def _peitoril_da_cota(parede, extra):
+    """``cota_zero`` do vão: a cota da base dele ao nível 0 vira o peitoril nesta parede."""
+    cota, pd = extra.pop("cota_zero", None), dados(parede)
+    if cota is not None:
+        # shortcut: na parede de base inclinada conta da base do início; se fizer falta, somar o apoio de ``_vao``
+        extra["peitoril"] = round(cota - _matriz(parede).map(QVector3D(0, 0, pd["z"] + pd.get("elevacao", 0.0))).z(), 4)
+
+
 def inserir_vao(cena, historia, tipo, parede, ponto, **extra):
+    _peitoril_da_cota(parede, extra)
     segmento, posicao, lado, _ = localizar(parede, ponto)
     d = _novo_dado(cena, tipo, {"altura": TIPOS[tipo][3]["altura"], **extra})
     d.update(parede=dados(parede)["id"], segmento=segmento, posicao=posicao, lado=lado)
@@ -1348,6 +1362,7 @@ def _pontos_do_eixo(grupo):
 
 def inserir_janela_de_canto(cena, historia, parede, ponto, **extra):
     """Duas janelas de uma vez, uma em cada parede do canto mais próximo do ponto clicado."""
+    _peitoril_da_cota(parede, extra)
     pd = dados(parede)
     seg, pos, lado, _ = localizar(parede, ponto)
     comp = _local_na_parede(pd, seg)[3]
@@ -1545,6 +1560,7 @@ def apagar(cena, historia, grupo):
     _executar(historia, CompoundCommand([DeleteGroupCommand(g) for g in [*extras, grupo]] + refeitas))
 
 
+from . import cotas  # noqa: E402  (usa os elementos: vem depois deles)
 from . import juntas  # noqa: E402,F401  (as paredes se unem depois de cada comando)
 from . import vaos_seguem  # noqa: E402,F401  (e as portas e janelas vão com elas)
 from . import chanfro  # noqa: E402,F401  (e os chanfros voltam depois da união)

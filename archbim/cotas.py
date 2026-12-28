@@ -34,6 +34,19 @@ def piso(cena, g):
     return E._matriz(g).map(QVector3D(0, 0, 0)).z() + d.get("z", 0.0)
 
 
+def parametro(tipo):
+    """O parâmetro que sobe e desce o elemento."""
+    return "peitoril" if tipo in E.VAOS else _MOVE.get(tipo, "elevacao")
+
+
+def passos(mudou):
+    """As mudanças de um formulário em passos de edição: os parâmetros e depois as cotas ao nível 0."""
+    mudou = dict(mudou)
+    pedidos = [(q, mudou.pop(k)) for q, k in (("base", "cota_base"), ("topo", "cota_topo")) if k in mudou]
+    # porta e janela usam o «lado»; as cotas vêm depois, sobre o elemento já mudado
+    return ([mudou] if mudou else []) + [lambda g, q=q, v=v: mudanca(g, q, v) for q, v in pedidos]
+
+
 def mudanca(g, qual, valor):
     """Os parâmetros que levam a ``qual`` ("base" ou "topo") do elemento à cota ``valor``."""
     d = E.dados(g)
@@ -49,7 +62,7 @@ def mudanca(g, qual, valor):
         if tipo == "parede" and d.get("forma_topo", "reto") != "reto":     # oitão e inclinado
             saida["altura_pico"] = round(d["altura_pico"] + delta, 4)
         return saida
-    chave = "peitoril" if tipo in E.VAOS else _MOVE.get(tipo, "elevacao")
+    chave = parametro(tipo)
     return {chave: round(d.get(chave, 0.0) + delta, 4)}
 
 

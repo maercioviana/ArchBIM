@@ -7,8 +7,9 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout,
                                QLabel, QLineEdit, QListWidget, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
+from . import cotas
 from . import elementos as E
-from .formulario import NOMES, ROTULOS, campo, campo_de_busca, campos_de, extras_de, filtrar
+from .formulario import NOMES, ROTULOS, campo, campo_cota, campo_de_busca, campos_de, extras_de, filtrar
 from .icones import icone
 from .painel_propriedades import GRUPOS, PERSONALIZADO, grupo_de, item_igual, itens_do_tipo
 
@@ -135,7 +136,7 @@ class Desenho(QWidget):
 
 # organização das configurações de porta e janela nos programas BIM: um painel de posição com a vista prévia,
 # um de configurações com páginas em árvore (setas para passar) e um de identidade
-POSICAO_VAO = ("largura", "altura", "peitoril")
+POSICAO_VAO = ("largura", "altura", "peitoril", "cota_base", "cota_topo")
 PAGINAS_VAO = {
     "porta": (("Porta e abertura", "Marco e folha", ("batente", "espessura_folha")),
               ("Vão na parede", "Recuo da folha", ("recuo_folha",)),
@@ -375,7 +376,7 @@ class JanelaEdicao(QDialog):
 
     def mostrar(self, grupos):
         """Monta para ``grupos`` (todos do mesmo tipo); refaz quando a seleção ou os dados deles mudam."""
-        chave = tuple(sorted((E.dados(g)["id"], repr(E.dados(g))) for g in grupos))
+        chave = tuple(sorted((E.dados(g)["id"], repr(E.dados(g)), repr(cotas.cotas(g))) for g in grupos))
         d = E.dados(grupos[0])
         if chave == self.chave and self.isVisible():
             return
@@ -422,6 +423,14 @@ class JanelaEdicao(QDialog):
             caixas[grupo][1].addRow(ROTULOS.get(chave_, chave_) + ":", w)
             self.widgets[chave_] = w
             self.leitores[chave_], self.iniciais[chave_] = ler, ler()
+            sinal.connect(lambda *_, k=chave_: self._mudou(k))
+        for chave_, valor in zip(("cota_base", "cota_topo"), cotas.cotas(grupos[0])):
+            w, ler, sinal = campo_cota(valor)
+            if "Restrições" not in caixas:
+                caixa = QGroupBox("Restrições", pagina)
+                caixas["Restrições"] = (caixa, QFormLayout(caixa))
+            caixas["Restrições"][1].addRow(ROTULOS[chave_] + ":", w)
+            self.widgets[chave_], self.leitores[chave_], self.iniciais[chave_] = w, ler, ler()
             sinal.connect(lambda *_, k=chave_: self._mudou(k))
         self.caixas = caixas
         if vao:
@@ -541,4 +550,9 @@ class JanelaEdicao(QDialog):
     def aplicar(self):
         mudancas = self.mudancas()
         if mudancas:
-            QTimer.singleShot(0, lambda: self.casca._editar_selecionados(mudancas))
+            QTimer.singleShot(0, lambda: self._editar(cotas.passos(mudancas)))
+
+    def _editar(self, passos):
+        with E.um_passo(self.casca.historia):
+            for p in passos:
+                self.casca._editar_selecionados(p)

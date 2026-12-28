@@ -66,7 +66,7 @@ def criar(cena, historia, paredes, modo="face externa", quais="piso e teto", **e
     paredes = [(g, d) for g, d in paredes if d and d["tipo"] == "parede"]
     pontos = contorno(paredes, modo)
     base = min(d["z"] for _g, d in paredes)
-    comum = {k: v for k, v in extra.items() if k not in ("metodo", "fechada", "pontos", "z", "nivel", "plano")}
+    comum = {k: v for k, v in extra.items() if k not in ("metodo", "fechada", "pontos", "z", "nivel", "plano", "cota_zero")}
     comum.setdefault("camada", paredes[0][0].layer or "")
     lista = []
     if quais in ("piso", "piso e teto"):          # o topo no piso do pavimento
