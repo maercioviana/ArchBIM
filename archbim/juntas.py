@@ -22,6 +22,7 @@ from core.group import Group
 from core.mesh import PAINT_KEYS, Mesh
 
 from . import elementos as E
+from . import formas_parede as FP
 from . import geometria as G
 from . import recorte
 
@@ -33,6 +34,8 @@ CHANFRADA = "archbim_chanfrada"
 FOLGA = 0.02
 #: dois pontos a menos disto são o mesmo
 _PERTO = 1e-3
+#: dados novos que mudam o sólido: só contam na assinatura quando existem, para não refazer os projetos antigos
+_SO_SE_HOUVER = ("espessura_fim", "forma_planta")
 #: chamada com (cena, paredes movidas, vizinhas novas) quando um movimento põe uma parede sobre outra
 AO_ENCOSTAR = None
 
@@ -68,6 +71,12 @@ class Parede:
         self.t = d["espessura"]
         #: a seção em pé: só a parede de perfil complexo não é um retângulo
         self.perfil = d.get("perfil") if d.get("estrutura") == "perfil complexo" else None
+        self.forma, self.t_fim = FP.forma(d), d.get("espessura_fim") or 0.0
+        if self.t_fim:                                    # as faces não são paralelas: o canto nunca é meia-esquadria
+            self.perfil, self.ts = f"trapezoidal {self.id}", (self.t, self.t_fim)
+            self.t = max(self.ts)
+        if self.forma == FP.POLIGONAL:                    # só recebe as outras, nas faces do contorno
+            self.t, self.fechada = 0.0, True
         base = d["z"] + d.get("elevacao", 0.0) + self.m[2, 3]
         alto = max(d["altura"], (d.get("altura_pico") or 0.0) if d.get("forma_topo", "reto") != "reto" else 0.0)
         self.z0, self.z1 = base + min(G.cotas(d)), base + max(G.cotas(d)) + alto
@@ -75,10 +84,19 @@ class Parede:
         n = len(self.pts)
         self.trechos = [(self.pts[i], self.pts[(i + 1) % n]) for i in range(n if self.fechada else n - 1)]
         self.comprimento = sum(math.dist(a, b) for a, b in self.trechos)
-        if self.fechada:
+        if self.forma == FP.POLIGONAL:
+            self.planta = Polygon(self.pts)
+        elif self.t_fim:
+            self.planta = Polygon([*self.face(1), *self.face(-1)[::-1]])
+        elif self.fechada:
             self.planta = LinearRing(self.pts).buffer(self.t / 2, join_style="mitre")
         else:
             self.planta = LineString(self.pts).buffer(self.t / 2, cap_style="flat", join_style="mitre")
+
+    def face(self, lado):
+        """A reta da face da parede trapezoidal: 1 à esquerda do traçado, -1 à direita."""
+        dx, dy, _ = G._direcao(*self.tracado)
+        return tuple(_anda(p, (-dy, dx), lado * t / 2) for p, t in zip(self.pts, self.ts))
 
     def ponta(self, k):
         """(ponto, direção para fora) da ponta 0 ou 1."""
@@ -137,6 +155,8 @@ def _face_de(b, trecho, u, longe=False):
     p, q = trecho
     dx, dy, _ = G._direcao(p, q)
     n = (-dy, dx)
+    if b.t_fim:
+        return b.face((-1 if u[0] * n[0] + u[1] * n[1] > 0 else 1) * (-1 if longe else 1))
     k = (-b.t if u[0] * n[0] + u[1] * n[1] > 0 else b.t) / 2 * (-1 if longe else 1)
     return _anda(p, n, k), _anda(q, n, k)
 
@@ -244,6 +264,11 @@ def _definir_pontas(todas, viz):
             (p, u), (q, _v) = a.ponta(ka), b.ponta(kb)
             meio = _anda(p, u, (_menos(q, p)[0] * u[0] + _menos(q, p)[1] * u[1]) / 2)
             ra = rb = (meio, _anda(meio, (-u[1], u[0]), 1.0))
+            # a faceta da curva sai quase na mesma reta: só a meia-esquadria faz as duas faces se encontrarem
+            if FP.CURVA in (a.forma, b.forma) and abs(_cruz(u, b.ponta(kb)[1])) > 1e-5:
+                meia = _retas_do_canto(a, ka, b, kb)
+                if all(math.dist(q, p) < a.t + b.t for r in meia for q in r):
+                    ra, rb = meia
         else:
             ra, rb = _retas_do_canto(a, ka, b, kb)
         if _cabe(a, ka, ra) and _cabe(b, kb, rb):
@@ -300,7 +325,8 @@ class _Uniao:
                            round(p.z0 - eu.m[2, 3], 3), round(p.z1 - eu.m[2, 3], 3),
                            sorted((k, [local(q) for q in r]) for k, r in p.pontas.items()),
                            [p.d.get(c) for c in ("estrutura", "composicao", "perfil", "cor", "forma_topo",
-                                                 "altura_pico", "cotas")]))
+                                                 "altura_pico", "cotas")]
+                          + [(c, p.d[c]) for c in _SO_SE_HOUVER if p.d.get(c)]))
         coberturas = [(d["id"], d["pontos"], d["z"], d.get("base"), d.get("inclinacao"), list(m.data()))
                       for d, m in self.telhados]
         return hashlib.sha1(repr((partes, coberturas)).encode()).hexdigest()
@@ -395,6 +421,8 @@ class _Uniao:
             juntas = minhas + delas
             if len(juntas) > 1 or len(minhas) < len(aresta.faces):
                 aresta.hidden = all(q.normal @ juntas[0].normal > 0.9999 and q.cor == juntas[0].cor for q in juntas)
+        if p.forma == FP.CURVA:
+            G.alisar_curva(malha)
         return malha
 
 

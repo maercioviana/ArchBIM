@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+from .formas_parede import CURVA, POLIGONAL, forma as _forma_planta
+
 PERFIL_I = "perfil I"
 TUBO_RET, TUBO_CIRC = "tubo retangular", "tubo circular"
 SECOES = ("retangular", "circular", PERFIL_I, "perfil U", "cantoneira L", "perfil T", TUBO_RET, TUBO_CIRC)
@@ -165,11 +167,14 @@ def desenhado_ao_contrario(pts):
 def eixo(p):
     """Os pontos do eixo central: o traçado desenhado, deslocado conforme a linha de referência."""
     ref, pts = p.get("referencia", "eixo"), p["pontos"]
-    if ref == "eixo":
+    if ref == "eixo" or _forma_planta(p) == POLIGONAL:
         return pts
-    d = -p["espessura"] / 2 if ref == "face esquerda" else p["espessura"] / 2
+    s = -0.5 if ref == "face esquerda" else 0.5
+    if p.get("espessura_fim"):                              # trapezoidal: cada ponta com a sua meia espessura
+        n = _meias_esquadrias(pts, False, s)
+        return [(x + dx * t, y + dy * t) for (x, y), (dx, dy), t in zip(pts, n, (p["espessura"], p["espessura_fim"]))]
     return [(x + dx, y + dy) for (x, y), (dx, dy) in
-            zip(pts, _meias_esquadrias(pts, bool(p.get("fechada")), d))]
+            zip(pts, _meias_esquadrias(pts, bool(p.get("fechada")), p["espessura"] * s))]
 
 
 def _ate_a_reta(q, a, b, reta):
@@ -207,6 +212,11 @@ def pecas_parede(p):
     n = len(p["pontos"])
     if n < (3 if fechada else 2):
         raise ValueError("pontos insuficientes para a parede")
+    if _forma_planta(p) == POLIGONAL:
+        return _parede_poligonal(p, z)
+    fim = p.get("espessura_fim") or 0.0
+    if fim and (n != 2 or p.get("estrutura", "básica") != "básica"):
+        raise ValueError("a parede trapezoidal é básica e de um trecho só")
     pts, sobe = list(eixo(p)), cotas(p)
     alturas = [h] * n
     forma = p.get("forma_topo", "reto")
@@ -241,6 +251,8 @@ def pecas_parede(p):
         meio = cortes[1:-1]
         perfis = [[(-t / 2, 0), (-t / 2, a)] + [(u, a) for u in meio] + [(t / 2, a), (t / 2, 0)]
                   + [(u, 0) for u in reversed(meio)] for a in alturas]
+        if fim:                                             # a espessura muda por igual de uma ponta à outra
+            perfis = [[(u * (1 + (fim / t - 1) * i / (n - 1)), v) for u, v in q] for i, q in enumerate(perfis)]
         cores = [tintas[0]] + tintas + [tintas[-1]] + tintas[::-1]
         tampas = (cortes, tintas)
 
@@ -252,11 +264,19 @@ def pecas_parede(p):
         u, v = perfis[i][k]
         chave = round(u, 9)
         if chave not in desvios:
-            desvios[chave] = _meias_esquadrias(pts, fechada, u)
+            # na trapezoidal as pontas são perpendiculares ao traçado, e não ao eixo
+            desvios[chave] = ([_meias_esquadrias(p["pontos"], False, u)[0]] * n if fim
+                              else _meias_esquadrias(pts, fechada, u))
         dx, dy = desvios[chave][i]
         x, y = pts[i][0] + dx, pts[i][1] + dy
         if i in cortes_das_pontas:
-            x, y = _ate_a_reta((x, y), pts[i], pts[1 if i == 0 else i - 1], cortes_das_pontas[i])
+            a, b = pts[i], pts[1 if i == 0 else i - 1]
+            if fim:                                         # segue a própria face, que não é paralela ao eixo
+                j = n - 1 if i == 0 else 0
+                v = desvios.setdefault(round(perfis[j][k][0], 9),
+                                       [_meias_esquadrias(p["pontos"], False, perfis[j][k][0])[0]] * n)[j]
+                a, b = (x, y), (pts[j][0] + v[0], pts[j][1] + v[1])
+            x, y = _ate_a_reta((x, y), a, b, cortes_das_pontas[i])
         return (x, y, z + sobe[i] + v)
 
     pecas = []
@@ -285,6 +305,26 @@ def pecas_parede(p):
                 quad = [base[c], topo[c], topo[c + 1], base[c + 1]]
                 pecas.append(([[ponto(0, k) for k in quad], [ponto(n - 1, k) for k in reversed(quad)]], cor))
     return pecas
+
+
+def _parede_poligonal(p, z):
+    """O contorno em planta levantado até a altura."""
+    from shapely.geometry import Polygon
+    pts, plano = [q[:2] for q in p["pontos"]], p.get("forma_topo", "reto") == "reto" and not any(cotas(p))
+    if p.get("estrutura", "básica") != "básica" or p.get("espessura_fim") or not plano:
+        raise ValueError("a parede poligonal é básica, nivelada e de topo reto")
+    if not Polygon(pts).is_valid or Polygon(pts).area < 1e-4:
+        raise ValueError("o contorno da parede se cruza ou não tem área")
+    return [(extrusao([(x, y, z) for x, y in pts], (0.0, 0.0, p["altura"])), None)]
+
+
+def alisar_curva(malha):
+    """Os encontros entre as facetas da parede curva deixam de aparecer como arestas."""
+    for a in malha.edges:
+        if len(a.faces) == 2 and abs(a.v0.position.x() - a.v1.position.x()) + abs(a.v0.position.y() - a.v1.position.y()) < 1e-4:
+            n, m = (f.normal() for f in a.faces)
+            if n.x() * m.x() + n.y() * m.y() + n.z() * m.z() > 0.7:
+                a.soft = True
 
 
 def parede(p):

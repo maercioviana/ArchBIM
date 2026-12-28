@@ -24,6 +24,7 @@ from shapely.ops import unary_union
 
 from . import documentacao as DOC
 from . import elementos as E
+from . import formas_parede as FP
 
 ETAPAS = ("Serviços preliminares", "Fundações", "Estrutura", "Alvenaria e divisórias", "Cobertura", "Esquadrias",
           "Instalações", "Revestimentos", "Pisos", "Pintura", "Complementares", "Limpeza")
@@ -100,7 +101,7 @@ def servicos(cena, perda=10.0):
             juntar("Reboco / massa única", 2 * area)
             juntar("Pintura látex (2 demãos)", 2 * area)
             pts = d["pontos"] + d["pontos"][:1] if d.get("fechada") else d["pontos"]
-            faixas.append(LineString(pts).buffer(esp / 2, cap_style="square", join_style="mitre"))
+            faixas.append(Polygon(d["pontos"]) if FP.forma(d) == FP.POLIGONAL else LineString(pts).buffer(esp / 2, cap_style="square", join_style="mitre"))
         elif tipo == "cortina":
             juntar("Pele de vidro / parede cortina", DOC._comprimento(d) * d["altura"])
         elif tipo in ("pilar", "viga", "laje"):

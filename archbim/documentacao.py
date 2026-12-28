@@ -18,6 +18,7 @@ from core.history import AddDimensionCommand, CompoundCommand, HideCommand, SetP
 
 from . import ambiente as AM
 from . import elementos as E
+from . import formas_parede as FP
 from . import geometria as G
 from . import integracao as IT
 from . import rampa as RP
@@ -153,7 +154,7 @@ def cotar_paredes(cena, historia, grupos=None, afastamento=0.6, contorno_total=T
         pts = [m.map(QVector3D(x, y, d["z"])) for x, y in E.eixo(d)]
         todos += pts
         ciclo = pts + pts[:1] if d.get("fechada") else pts
-        for a, b in zip(ciclo, ciclo[1:]):
+        for a, b in zip(ciclo, ciclo[1:]) if FP.forma(d) == FP.RETA else ():     # faceta de curva não se cota
             if (b - a).length() < 0.05:
                 continue
             direcao = (b - a).normalized()

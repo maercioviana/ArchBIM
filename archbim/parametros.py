@@ -13,7 +13,7 @@ from . import elementos as E
 from .formulario import parametros_de
 
 #: o que é do traçado ou da identidade do elemento, e não uma definição
-FORA = ("fechada", "metodo", "nome", "empenas", "inclinacoes")
+FORA = ("fechada", "metodo", "nome", "empenas", "inclinacoes", "espessura_fim")
 
 
 def definicoes(d):

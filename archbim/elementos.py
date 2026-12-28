@@ -9,6 +9,7 @@ ou girar com as ferramentas comuns fica nela e sobrevive à reedição.
 from __future__ import annotations
 
 import contextlib
+import copy
 import math
 import time
 import uuid
@@ -23,6 +24,7 @@ from core.layers import Layer
 from core.mesh import PAINT_KEYS, Mesh
 
 from . import escadas as ES
+from . import formas_parede as FP
 from . import geometria as G
 from . import guarda as GD
 from . import molduras as M
@@ -40,7 +42,7 @@ TIPOS = {
     "parede": ("Parede", "IfcWall", (0.86, 0.84, 0.80), {
         "espessura": 0.15, "altura": None, "referencia": "eixo", "elevacao": 0.0, "fechada": False,
         "estrutura": "básica", "composicao": "alvenaria rebocada 15", "perfil": "com rodapé", "forma_topo": "reto",
-        "altura_pico": 4.0, "unir": True}),
+        "altura_pico": 4.0, "unir": True, "espessura_fim": 0.0}),
     "porta": ("Porta", "IfcDoor", (0.55, 0.36, 0.20), {
         "largura": 0.80, "altura": 2.10, "peitoril": 0.0, "folhas": 1, "abertura": "de abrir", "sentido": "esquerda",
         "graus": 0.0, "batente": 0.04, "espessura_folha": 0.035, "guarnicao": 0.0, "guarnicao_lado": "frente",
@@ -956,6 +958,8 @@ def _grupo(d, pecas, camada, matriz):
             f, *outras = aresta.faces
             aresta.hidden = len(outras) == 1 and f.attrs["color"] == outras[0].attrs["color"] \
                 and QVector3D.dotProduct(f.normal(), outras[0].normal()) > 0.9999
+        if FP.forma(d) == FP.CURVA:
+            G.alisar_curva(malha)
     if d["tipo"] == "malha":
         if d.get("curvas") or d.get("platos"):              # com curvas ou platôs o relevo se lê sem os triângulos
             for aresta in malha.edges:
@@ -985,6 +989,9 @@ def _solido(d, camada, matriz=None, vizinhos=()):
     tipo = d["tipo"]
     if d.get("estrutura") == "composta" and tipo in ("parede", "laje"):
         d["espessura"] = round(sum(c[1] for c in G.camadas(tipo, d)), 4)      # a soma das camadas manda
+    if tipo == "parede" and FP.forma(d) == FP.POLIGONAL and len(d["pontos"]) >= 3:
+        lados = zip(d["pontos"], d["pontos"][1:] + d["pontos"][:1])     # espessura média, para as listas e o orçamento
+        d["espessura"] = round(G.area_laje(d) / max(math.dist(a[:2], b[:2]) for a, b in lados), 4)
     if tipo == "objeto":
         pecas = O.montar(d)
     elif tipo == "moldura":
@@ -1023,6 +1030,8 @@ def _cotas_do_trecho(parede_d, segmento):
 def _margens(parede_d, segmento):
     """Folga em cada ponta do trecho: no canto, a parede vizinha ocupa meia espessura."""
     n = len(parede_d["pontos"])
+    if FP.forma(parede_d) == FP.CURVA:                      # as facetas já deixam o espaço (``FP.abrir_espaco``)
+        return 0.0, 0.0
     meia = parede_d["espessura"] / 2 + 0.02
     fechada = parede_d.get("fechada")
     return (meia if fechada or segmento > 0 else 0.02,
@@ -1034,6 +1043,8 @@ def _vao(parede, d):
     pd = dados(parede)
     if pd.get("estrutura") == "perfil complexo":
         raise ValueError("porta e janela não entram em parede de perfil complexo")
+    if FP.forma(pd) == FP.POLIGONAL or pd.get("espessura_fim"):
+        raise ValueError("porta e janela não entram em parede trapezoidal ou poligonal")
     segmentos = len(pd["pontos"]) - (0 if pd.get("fechada") else 1)
     if not 0 <= d["segmento"] < segmentos:
         raise ValueError("o trecho da parede não existe mais")
@@ -1133,6 +1144,8 @@ def criar(cena, historia, tipo, **extra):
 
 def trechos(d):
     """Os dados de ``d`` (parede de vários pontos) partidos em um por trecho: z e desnível de cada um."""
+    if FP.forma(d) != FP.RETA:                              # a curva e a poligonal são uma parede só
+        return [d]
     pts, c = d["pontos"], G.cotas(d)
     n = len(pts)
     saida = []
@@ -1285,12 +1298,36 @@ def inserir_vao(cena, historia, tipo, parede, ponto, **extra):
     segmento, posicao, lado, _ = localizar(parede, ponto)
     d = _novo_dado(cena, tipo, {"altura": TIPOS[tipo][3]["altura"], **extra})
     d.update(parede=dados(parede)["id"], segmento=segmento, posicao=posicao, lado=lado)
+    if FP.forma(dados(parede)) == FP.CURVA:
+        return _na_curva(cena, historia, parede, d)
     grupo = _vao(parede, d)
     _sem_sobreposicao(vaos_de(cena, parede) + [grupo])
     refeitas = _molduras_refeitas(cena, extras=[grupo])
     _executar(historia, CompoundCommand([InsertGroupCommand(grupo), *refeitas]) if refeitas
               else InsertGroupCommand(grupo))
     return grupo
+
+
+def _na_curva(cena, historia, parede, d, velho=None, mudancas=()):
+    """Põe (ou troca ``velho`` por) o vão ``d`` na parede curva, refazendo as facetas para ele caber numa só."""
+    vaos = [v for v in vaos_de(cena, parede) if v is not velho]
+    lista = [*(dict(dados(v)) for v in vaos), d]
+    pd = copy.deepcopy(dados(parede))
+    FP.abrir_espaco(pd, G.eixo, lista)
+    nova = _sob_telhados(cena, _solido(pd, parede.layer, parede.xform))
+    feitos = [_vao(nova, x) for x in lista]
+    _sem_sobreposicao(feitos)
+    _manter(parede, nova)
+    for v, f in zip(vaos, feitos):
+        _manter(v, f)
+    if velho is not None:
+        _manter(velho, feitos[-1], mudancas)
+        vaos.append(velho)
+    _camada(cena, feitos[-1].layer)
+    refeitas = _molduras_refeitas(cena, extras=[nova, *feitos], fora=[*vaos, parede])
+    _executar(historia, CompoundCommand([DeleteGroupCommand(g) for g in [*vaos, parede]]
+                                        + [InsertGroupCommand(g) for g in [nova, *feitos]] + refeitas))
+    return feitos[-1]
 
 
 def _pontos_do_eixo(grupo):
@@ -1385,6 +1422,14 @@ def editar(cena, historia, grupo, **mudancas):
         a, b = d["pontos"]
         ux, uy, _ = G._direcao(a, b)
         d["pontos"] = [list(a), [a[0] + ux * comprimento, a[1] + uy * comprimento]]
+    raio, arco = d.pop("raio_arco", None), d.pop("arco_graus", None)
+    vaos_da_curva = None
+    if d["tipo"] == "parede" and FP.forma(d) == FP.CURVA:
+        vaos_da_curva = [dict(dados(v)) for v in vaos_de(cena, grupo)]
+        if raio is not None or arco is not None:
+            FP.mudar_arco(d, raio, arco)
+        if vaos_da_curva:                                   # os vãos ficam onde estavam no arco
+            FP.abrir_espaco(d, G.eixo, vaos_da_curva, antigo)
     if "x" in d or "y" in d:
         x, y = d["ponto"]
         d["ponto"] = [d.pop("x", x), d.pop("y", y)]
@@ -1394,6 +1439,8 @@ def editar(cena, historia, grupo, **mudancas):
         parede = por_id(cena, d["parede"])
         if parede is None:
             raise ValueError("a parede deste vão não existe mais")
+        if FP.forma(dados(parede)) == FP.CURVA:
+            return _na_curva(cena, historia, parede, d, grupo, mudancas)
         novo = _vao(parede, d)
         _sem_sobreposicao([v for v in vaos_de(cena, parede) if v is not grupo] + [novo])
         velhos, novos = [grupo], [novo]
@@ -1444,7 +1491,7 @@ def editar(cena, historia, grupo, **mudancas):
                     novos.append(_solido(x, g.layer, g.xform))
         if d["tipo"] == "parede":
             vaos = vaos_de(cena, grupo)
-            refeitos = [_vao(novo, dict(dados(v))) for v in vaos]
+            refeitos = [_vao(novo, x) for x in vaos_da_curva or [dict(dados(v)) for v in vaos]]
             _sem_sobreposicao(refeitos)
             for v, r in zip(vaos, refeitos):
                 _manter(v, r)

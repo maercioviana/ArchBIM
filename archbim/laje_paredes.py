@@ -7,6 +7,7 @@ from shapely.geometry import LinearRing, LineString, Polygon
 from shapely.ops import unary_union
 
 from . import elementos as E
+from . import formas_parede as FP
 
 CONTORNOS = ("face externa", "eixo", "face interna")
 QUAIS = ("piso", "teto", "piso e teto")
@@ -18,6 +19,8 @@ def _planta(g, d):
     """A pegada da parede em planta (no mundo): o eixo engrossado, com as pontas em esquadro."""
     m = E._matriz(g)
     pts = [(q.x(), q.y()) for q in (m.map(QVector3D(x, y, d["z"])) for x, y in E.eixo(d))]
+    if FP.forma(d) == FP.POLIGONAL:
+        return Polygon(pts)
     meia = d["espessura"] / 2
     if d.get("fechada") and len(pts) >= 3:
         return LinearRing(pts).buffer(meia, join_style="mitre")

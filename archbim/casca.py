@@ -82,11 +82,17 @@ NA_CAIXA = 4
 NA_CAIXA_DE = {"telhado": 7, "moldura": 5, "escada": 10, "guarda": 5, "cortina": 5, "janela_canto": 6,
                "rampa": 8, "luminaria": 5, "membrana": 5, "malha": 4, "morph": 4, "massa": 3, "subregiao": 3, "divisa": 3, "estacionamento": 4, "trelica": 5, "ambiente": 3}
 #: barra das ferramentas estruturais, depois de Definição padrão, Camada e Método
-BARRA = {"parede": ("referencia", "estrutura", "composicao", "perfil", "espessura", "altura", "forma_topo",
+BARRA = {"parede": ("referencia", "estrutura", "composicao", "perfil", "espessura", "espessura_fim", "altura",
+                    "forma_topo",
                     "altura_pico", "elevacao"),
          "laje": ("plano", "estrutura", "composicao", "espessura", "nivel"),
          "viga": ("referencia", "estrutura", "composicao", "secao", "largura", "profundidade", "topo"),
          "pilar": ("secao", "largura", "profundidade", "altura", "angulo")}
+#: método geométrico da parede -> ícone
+ICONES_METODO = {"poligonal": "metodo_poligonal", "reta": "metodo_reta", "retangular": "metodo_retangular",
+                 "retangular rotacionado": "metodo_retangular_rotacionado", "curva: centro e raio": "metodo_centro",
+                 "curva: três pontos": "metodo_tres", "curva: tangente": "metodo_tangente",
+                 "trapezoidal": "metodo_trapezoidal", "contorno": "metodo_contorno"}
 SECOES_BASICAS = ("retangular", "circular")
 SEM_CAMADA = "(do pavimento)"
 ANGULOS_POLARES = (90, 45, 30, 22.5, 15, 5)
@@ -1601,10 +1607,15 @@ class Casca:
                lambda: "" if camadas.currentText() == SEM_CAMADA else camadas.currentText().strip(),
                camadas.currentTextChanged)
         if not editando:
-            metodo = QComboBox()
-            metodo.addItems(METODOS[tipo])
+            metodo = QComboBox(objectName="metodo")
+            for nome in METODOS[tipo]:
+                metodo.addItem(icone(ICONES_METODO[nome]) if tipo == "parede" else QIcon(), nome)
             metodo.setCurrentText(valores.get("metodo") or METODOS[tipo][0])
-            juntar("metodo", "Método", metodo, metodo.currentText, metodo.currentTextChanged)
+            if tipo == "parede":                    # a espessura no fim só aparece na trapezoidal
+                metodo.currentTextChanged.connect(lambda nome: (
+                    setattr(self, "_visto", None), nome != "trapezoidal" or destino.get("espessura_fim")
+                    or destino.__setitem__("espessura_fim", 2 * (destino.get("espessura") or 0.15))))
+            juntar("metodo", "Método geométrico" if tipo == "parede" else "Método", metodo, metodo.currentText, metodo.currentTextChanged)
             metodo.currentTextChanged.connect(          # recomeça o desenho com o novo método
                 lambda *_: QTimer.singleShot(0, lambda: self.ferramenta(tipo)))
         if tipo == "pilar":
@@ -1620,8 +1631,11 @@ class Casca:
                     chave == "composicao" and estrutura != "composta"
                     or chave == "perfil" and estrutura != "perfil complexo"
                     or chave == "espessura" and estrutura == "composta"
+                    or chave == "espessura_fim" and valores.get("metodo") != "trapezoidal"
                     or chave == "secao" and tipo == "viga" and estrutura == "composta"
                     or chave == "altura_pico" and valores.get("forma_topo", "reto") == "reto"):
+                continue
+            if chave == "espessura_fim" and editando and not valor:
                 continue
             w, ler, sinal = novo_campo(chave, padrao, valor, tipo)
             if tipo == "viga" and chave == "estrutura" and destino is not None:

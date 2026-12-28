@@ -16,6 +16,7 @@ from tools.pushpull import PushPullTool
 from tools.base import Tool, ToolContext
 
 from . import elementos as E
+from . import formas_parede as FP
 from . import geometria as G
 
 #: tipo -> (cliques necessários; 0 = vários, termina com Enter; instrução)
@@ -64,7 +65,11 @@ _LINEARES = ("poligonal", "retangular", "retangular rotacionado")
 FUROS = ("furo retangular", "furo poligonal", "furo circular")
 #: corte e aterro: o contorno desenhado vira um plano no terreno sob ele
 PLATOS = ("platô retangular", "platô poligonal")
-METODOS = {"malha": ("por pontos", *PLATOS), "parede": _LINEARES, "laje": (*_LINEARES, "por paredes", *FUROS), "viga": _LINEARES,
+#: parede curva: três cliques que definem o arco
+CURVAS = ("curva: centro e raio", "curva: três pontos", "curva: tangente")
+#: método geométrico das paredes, como no ArchiCAD; o traçado em cadeia continua o padrão
+DAS_PAREDES = ("poligonal", "reta", "retangular", "retangular rotacionado", *CURVAS, "trapezoidal", "contorno")
+METODOS = {"malha": ("por pontos", *PLATOS), "parede": DAS_PAREDES, "laje": (*_LINEARES, "por paredes", *FUROS), "viga": _LINEARES,
            "pilar": ("simples", "dois cliques", "rotacionado", *(f"alinhado: {a}" for a in E.ALINHAMENTOS)),
            "telhado": ("retangular", "retangular rotacionado", "poligonal"),
            "moldura": ("por ambiente", "encadeada", "retangular"),
@@ -72,7 +77,7 @@ METODOS = {"malha": ("por pontos", *PLATOS), "parede": _LINEARES, "laje": (*_LIN
            "cortina": _LINEARES, "membrana": _LINEARES, "morph": _LINEARES, "massa": _LINEARES,
            "subregiao": _LINEARES, "divisa": _LINEARES, "ambiente": ("por ambiente", "poligonal")}
 _CLIQUES = {"retangular": 2, "retangular rotacionado": 3, "dois cliques": 2, "rotacionado": 2,
-            "furo retangular": 2, "furo circular": 2, "platô retangular": 2}
+            "furo retangular": 2, "furo circular": 2, "platô retangular": 2, **dict.fromkeys(CURVAS, 3)}
 #: lados do polígono que faz o furo circular
 LADOS_DO_FURO = 32
 
@@ -205,6 +210,7 @@ class FerramentaBIM(Tool):
         self.nivel = None      # altura do 1º ponto, quando ele é um ponto do modelo fora do pavimento
         self.alturas, self.cursor_z = [], None      # altura de cada ponto; altura sob o cursor
         self._cota_mostrada = None
+        self.giro = 0.0                             # quanto o cursor já girou em volta do centro do arco
         self._vigas: list = []                      # as da sequência atual: (comandos, ponto, altura, nível) do início
 
     # ---- ciclo -----------------------------------------------------------
@@ -221,6 +227,12 @@ class FerramentaBIM(Tool):
             "platô poligonal": "platô: clique o contorno sobre o terreno; Enter ou o 1º ponto fecha",
             "furo poligonal": "furo: clique o contorno sobre a laje; Enter ou o 1º ponto fecha",
             "furo circular": "furo: clique o centro e depois a borda",
+            "reta": "clique o início e o fim",
+            "curva: centro e raio": "clique o centro, o início e o fim do arco (o início de novo fecha o círculo)",
+            "curva: três pontos": "clique o início, um ponto da curva e o fim",
+            "curva: tangente": "clique o início, a direção de saída e o fim do arco",
+            "trapezoidal": "clique o início (espessura) e o fim (espessura no fim)",
+            "contorno": "clique o contorno da parede em planta; Enter ou o 1º ponto fecha",
             **{f"alinhado: {a}": f"clique junto à parede ou à borda da laje ({a})" for a in E.ALINHAMENTOS}}.get(
             self.metodo, MODOS[self.tipo][1])
         if self.cliques != 1 and self.metodo != "por paredes":
@@ -241,6 +253,8 @@ class FerramentaBIM(Tool):
         """Cliques que fecham o elemento; 0 = vários, até Enter."""
         if self.metodo in ("por ambiente", "contorno da laje"):
             return 1
+        if self.tipo == "parede" and self.metodo in (*CURVAS, "reta", "trapezoidal"):
+            return _CLIQUES.get(self.metodo, 2)
         return 0 if self.tipo == "telhado" and self.metodo == "poligonal" else MODOS[self.tipo][0]
 
     @property
@@ -273,6 +287,7 @@ class FerramentaBIM(Tool):
 
     def _limpar(self):
         self._vigas = []
+        self.giro = 0.0
         self.pontos, self.cursor, self.nivel = [], None, None
         self.alturas, self.cursor_z = [], None
 
@@ -380,7 +395,7 @@ class FerramentaBIM(Tool):
     @property
     def magnetic_axis_deg(self):
         """Ímã dos eixos X/Y da base (o mesmo da ferramenta Linha, um pouco mais largo)."""
-        return 5.0 if self.tipo in DIRECIONAIS and not self.diagonal_span else None
+        return 5.0 if self.tipo in DIRECIONAIS and not self.diagonal_span and self.metodo not in CURVAS else None
 
     @property
     def ortho(self):
@@ -452,6 +467,7 @@ class FerramentaBIM(Tool):
     def on_hover(self, ctx: ToolContext) -> None:
         self.cursor = self._ajustar(ctx)
         self.cursor_z = self._altura_sob(ctx) if self.pontos else None
+        self._girar(self.cursor)
         if self.tipo in PLANAS and not self.pontos and self.tipo != "telhado":
             z = self._nivel_sob(ctx)            # a cota que o clique vai capturar, no rótulo da barra de status
             if z is not None and hasattr(ctx.viewport, "flash_status") \
@@ -492,7 +508,9 @@ class FerramentaBIM(Tool):
         return False
 
     def on_value(self, viewport, value: float) -> bool:
-        if not (self.pontos and self.cursor and value > 0) or self.metodo not in (None, "poligonal", "encadeada", "furo poligonal", "por pontos", "platô poligonal"):
+        if not (self.pontos and self.cursor and value > 0) or self.metodo not in (None, "poligonal", "encadeada", "furo poligonal", "por pontos", "platô poligonal",
+                                                                                      "reta", "trapezoidal", "contorno") \
+                and not (self.metodo in CURVAS and len(self.pontos) == 1):
             return False
         a, za = self.pontos[-1], self._z(-1)
         dx, dy = self.cursor[0] - a[0], self.cursor[1] - a[1]
@@ -546,8 +564,39 @@ class FerramentaBIM(Tool):
                 self._criar(viewport, onde)
         viewport.update()
 
+    def _girar(self, p):
+        """Acompanha o cursor em volta do centro, para o arco poder passar de meia volta."""
+        if self.metodo != "curva: centro e raio" or len(self.pontos) != 2 or p is None:
+            self.giro = 0.0
+            return
+        c, a = self.pontos
+        agora = math.atan2(p[1] - c[1], p[0] - c[0]) - math.atan2(a[1] - c[1], a[0] - c[0])
+        giro = self.giro + (agora - self.giro + math.pi) % (2 * math.pi) - math.pi
+        self.giro = giro if abs(giro) <= 2 * math.pi else math.copysign(2 * math.pi, giro)
+
+    def _arco(self, p):
+        """O traçado da parede curva até ``p``; ValueError enquanto os cliques não formam um arco."""
+        a, b = self.pontos[:2]
+        if self.metodo == "curva: centro e raio":
+            if math.dist(p, b) < 0.05:                      # de volta ao início: círculo inteiro
+                giro = math.copysign(2 * math.pi, self.giro or 1.0)
+            else:
+                self._girar(p)
+                giro = self.giro
+            return FP.tracado(FP.por_centro(a, b, giro))
+        return FP.tracado((FP.por_tres_pontos if self.metodo == "curva: três pontos" else FP.por_tangente)(a, b, p))
+
     def _ponto_de_forma(self, viewport, p):
-        """Retângulos e os métodos de pilar: junta os cliques e cria de uma vez."""
+        """Retângulos, arcos e os métodos de pilar: junta os cliques e cria de uma vez."""
+        if self.metodo in CURVAS and len(self.pontos) == 2:
+            try:
+                onde = self._arco(p)
+            except ValueError as erro:                      # os dois primeiros cliques continuam valendo
+                viewport.flash_status(f"{self.name}: {erro}", 5000)
+                return
+            self._criar(viewport, onde)
+            viewport.update()
+            return
         if self.pontos and math.dist(p, self.pontos[-1]) < 1e-3:
             return
         self.pontos.append([float(p[0]), float(p[1])])
@@ -595,13 +644,15 @@ class FerramentaBIM(Tool):
         self._criar(viewport, {"pontos": [list(a), list(b)], "angulo": angulo})
 
     def terminar(self, viewport, fechar=False):
-        minimo = 3 if self.tipo in ("laje", "telhado", "membrana", "malha", "morph", "massa", "subregiao", "ambiente") or fechar else 2
+        minimo = 3 if self.tipo in ("laje", "telhado", "membrana", "malha", "morph", "massa", "subregiao", "ambiente") or fechar or self.metodo == "contorno" else 2
         if self.metodo in ("furo poligonal", "platô poligonal") and len(self.pontos) >= 3:
             self._furar(viewport, list(self.pontos))
         elif len(self.pontos) >= minimo:
             onde = {"pontos": list(self.pontos)}
             if self.tipo in ("parede", "moldura", "guarda", "cortina", "divisa"):
                 onde["fechada"] = fechar
+            if self.metodo == "contorno":
+                onde.update(fechada=True, forma_planta=FP.POLIGONAL)
             self._criar(viewport, onde)
         else:
             self._limpar()
@@ -610,7 +661,15 @@ class FerramentaBIM(Tool):
     def _criar(self, viewport, onde):
         try:
             extra = {k: v for k, v in self.parametros.items() if v is not None and k not in ("fechada", "metodo")}
-            poligonal = self.metodo in (None, "poligonal", "encadeada", "por pontos")
+            if self.tipo == "parede":
+                if self.metodo != "trapezoidal":
+                    extra.pop("espessura_fim", None)
+                elif not extra.get("espessura_fim"):
+                    raise ValueError("escolha a «Espessura no fim» na barra")
+                if self.metodo in ("trapezoidal", "contorno"):      # só existem com estrutura básica e topo reto
+                    extra.update(estrutura="básica", forma_topo="reto" if self.metodo == "contorno"
+                                 else extra.get("forma_topo", "reto"))
+            poligonal = self.metodo in (None, "poligonal", "encadeada", "por pontos", "reta", "trapezoidal")
             sobe = [z - self.alturas[0] for z in self.alturas] if poligonal else []
             if self.tipo in INCLINAVEIS and any(abs(v) > 1e-6 for v in sobe):
                 extra["cotas"] = sobe
@@ -622,6 +681,8 @@ class FerramentaBIM(Tool):
                 extra["z"] = self.nivel - desloca
             if self.tipo in ("parede", "viga") and isinstance(onde, dict) and G.desenhado_ao_contrario(onde["pontos"]):
                 onde = {**onde, "pontos": onde["pontos"][::-1]}
+                if extra.get("espessura_fim"):
+                    extra["espessura"], extra["espessura_fim"] = extra["espessura_fim"], extra["espessura"]
                 if "cotas" in extra:                    # relativas ao 1º ponto, que agora é o último clique
                     extra["cotas"] = [v - sobe[-1] for v in sobe[::-1]]
                     extra["z"] = extra.get("z", E.pavimento(viewport.scene)["cota"]) + sobe[-1]
@@ -630,7 +691,7 @@ class FerramentaBIM(Tool):
             if self.tipo == "parede" and isinstance(onde, dict):     # cada trecho é uma parede; os encontros se unem
                 base = {"z": E.pavimento(viewport.scene)["cota"], **extra, **onde}
                 extra.pop("cotas", None)
-                onde = [{k: v for k, v in t.items() if k in ("pontos", "fechada", "z", "cotas")} for t in E.trechos(base)]
+                onde = [{k: v for k, v in t.items() if k in ("pontos", "fechada", "z", "cotas", "forma_planta")} for t in E.trechos(base)]
             if isinstance(onde, list):
                 E.criar_varios(viewport.scene, viewport.history, self.tipo, [{**extra, **o} for o in onde])
             else:
@@ -747,6 +808,14 @@ class FerramentaBIM(Tool):
         elif self.metodo == "furo circular":
             cantos = circulo(self.pontos[0], self.cursor)
             pts = [QVector3D(x, y, z) for x, y in cantos + cantos[:1]]
+        elif self.metodo in CURVAS and len(self.pontos) == 2:
+            try:
+                arco = self._arco(self.cursor)
+                pts = [QVector3D(x, y, z) for x, y in arco["pontos"] + (arco["pontos"][:1] if arco["fechada"] else [])]
+            except ValueError:
+                pass                                        # ainda em linha reta: mostra os cliques
+        elif self.metodo == "contorno" and len(pts) > 2:
+            pts.append(pts[0])
         linhas = list(zip(pts, pts[1:]))
         if self.tipo == "moldura" and self.metodo == "encadeada":       # mostra para que lado o perfil sai
             lado = -1 if self.parametros.get("face") == "direita" else 1

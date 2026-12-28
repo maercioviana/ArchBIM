@@ -2,6 +2,7 @@
 """Campos dos parâmetros: usados na caixa do topo e na janela «Todos os parâmetros»."""
 from __future__ import annotations
 
+import math
 import unicodedata
 
 from PySide6.QtGui import QColor
@@ -9,6 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDia
                                QFormLayout, QLineEdit, QScrollArea, QSpinBox, QStyle, QVBoxLayout, QWidget)
 
 from . import elementos as E
+from . import formas_parede as FP
 
 ROTULOS = {
     "material": "Material", "degraus_leque": "Degraus no leque (0 = automático)",
@@ -38,6 +40,7 @@ ROTULOS = {
     "posicao": "Centro a partir do início", "inverter_face": "Inverter a face", "camada": "Camada",
     "reforma": "Reforma", "estrutura": "Estrutura", "composicao": "Composição", "perfil": "Perfil",
     "forma_topo": "Topo", "altura_pico": "Altura do pico", "plano": "Plano de referência",
+    "espessura_fim": "Espessura no fim (trapezoidal; 0 = igual)", "raio_arco": "Raio da curva", "arco_graus": "Ângulo do arco °",
     "unir": "Unir com os vizinhos", "inclinacoes": "Inclinação por lado (ex.: 1=30; 3=45)", "empenas": "Lados em empena (planta irregular, ex.: 2,4)", "montagem": "Montagem", "telha": "Telha", "tesoura": "Tesoura", "telhas": "Telhas: desenho",
     "telha_espessura": "Telha: espessura (0 = da telha)", "telha_largura": "Telha: largura útil (0 = da telha)",
     "galga": "Galga / espaç. das ripas (0 = da telha)", "ripas": "Ripas", "ripa_largura": "Ripa: largura",
@@ -168,6 +171,9 @@ def extras_de(d):
         saida["comprimento"] = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
         z0, z1 = E.G.cotas(d)
         saida["desnivel"] = z1 - z0
+    if d["tipo"] == "parede" and FP.forma(d) == FP.CURVA:
+        _cx, _cy, saida["raio_arco"], _a, giro = FP.do_tracado(d["pontos"], d.get("fechada"))
+        saida["arco_graus"] = abs(math.degrees(giro))
     if d["tipo"] in ("pilar", "objeto", "luminaria", "revolucao"):
         saida["x"], saida["y"] = d["ponto"]
     if d["tipo"] in E.VAOS:
