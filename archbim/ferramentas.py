@@ -2,6 +2,7 @@
 """Ferramentas de desenho dos elementos: cliques na vista -> elementos.*"""
 from __future__ import annotations
 
+import copy
 import math
 
 from PySide6.QtCore import Qt
@@ -212,6 +213,7 @@ class FerramentaBIM(Tool):
         self._cota_mostrada = None
         self.giro = 0.0                             # quanto o cursor já girou em volta do centro do arco
         self._vigas: list = []                      # as da sequência atual: (comandos, ponto, altura, nível) do início
+        self._previa = (None, [], [])               # (chave, faces, arestas) das paredes em construção
 
     # ---- ciclo -----------------------------------------------------------
     def on_activate(self, viewport) -> None:
@@ -658,36 +660,41 @@ class FerramentaBIM(Tool):
             self._limpar()
         viewport.update()
 
+    def _prontos(self, cena, onde, alturas):
+        """(parâmetros, traçado) como o elemento os recebe, na criação e na prévia."""
+        extra = {k: v for k, v in self.parametros.items() if v is not None and k not in ("fechada", "metodo", "shaft")}
+        if self.tipo == "parede":
+            if self.metodo != "trapezoidal":
+                extra.pop("espessura_fim", None)
+            elif not extra.get("espessura_fim"):
+                raise ValueError("escolha a «Espessura no fim» na barra")
+            if self.metodo in ("trapezoidal", "contorno"):      # só existem com estrutura básica e topo reto
+                extra.update(estrutura="básica", forma_topo="reto" if self.metodo == "contorno"
+                             else extra.get("forma_topo", "reto"), saliencias=[])
+        poligonal = self.metodo in (None, "poligonal", "encadeada", "por pontos", "reta", "trapezoidal")
+        sobe = [z - alturas[0] for z in alturas] if poligonal else []
+        if self.tipo in INCLINAVEIS and any(abs(v) > 1e-6 for v in sobe):
+            extra["cotas"] = sobe
+        if self.nivel is not None:
+            piso = E.pavimento(cena)
+            # viga se mede pelo topo e telhado pela base: o ponto clicado é essa altura
+            chave = {"viga": "topo", "telhado": "base"}.get(self.tipo)
+            desloca = 0.0 if chave is None else extra.get(chave, piso["altura"])
+            extra["z"] = self.nivel - desloca
+        if self.tipo in ("parede", "viga") and isinstance(onde, dict) and G.desenhado_ao_contrario(onde["pontos"]):
+            onde = {**onde, "pontos": onde["pontos"][::-1]}
+            if extra.get("espessura_fim"):
+                extra["espessura"], extra["espessura_fim"] = extra["espessura_fim"], extra["espessura"]
+            if "cotas" in extra:                    # relativas ao 1º ponto, que agora é o último clique
+                extra["cotas"] = [v - sobe[-1] for v in sobe[::-1]]
+                extra["z"] = extra.get("z", E.pavimento(cena)["cota"]) + sobe[-1]
+        if self.tipo == "malha":              # as cotas são relativas ao 1º ponto, que é a cota de «z»
+            extra["z"] = alturas[0]
+        return extra, onde
+
     def _criar(self, viewport, onde):
         try:
-            extra = {k: v for k, v in self.parametros.items() if v is not None and k not in ("fechada", "metodo", "shaft")}
-            if self.tipo == "parede":
-                if self.metodo != "trapezoidal":
-                    extra.pop("espessura_fim", None)
-                elif not extra.get("espessura_fim"):
-                    raise ValueError("escolha a «Espessura no fim» na barra")
-                if self.metodo in ("trapezoidal", "contorno"):      # só existem com estrutura básica e topo reto
-                    extra.update(estrutura="básica", forma_topo="reto" if self.metodo == "contorno"
-                                 else extra.get("forma_topo", "reto"), saliencias=[])
-            poligonal = self.metodo in (None, "poligonal", "encadeada", "por pontos", "reta", "trapezoidal")
-            sobe = [z - self.alturas[0] for z in self.alturas] if poligonal else []
-            if self.tipo in INCLINAVEIS and any(abs(v) > 1e-6 for v in sobe):
-                extra["cotas"] = sobe
-            if self.nivel is not None:
-                piso = E.pavimento(viewport.scene)
-                # viga se mede pelo topo e telhado pela base: o ponto clicado é essa altura
-                chave = {"viga": "topo", "telhado": "base"}.get(self.tipo)
-                desloca = 0.0 if chave is None else extra.get(chave, piso["altura"])
-                extra["z"] = self.nivel - desloca
-            if self.tipo in ("parede", "viga") and isinstance(onde, dict) and G.desenhado_ao_contrario(onde["pontos"]):
-                onde = {**onde, "pontos": onde["pontos"][::-1]}
-                if extra.get("espessura_fim"):
-                    extra["espessura"], extra["espessura_fim"] = extra["espessura_fim"], extra["espessura"]
-                if "cotas" in extra:                    # relativas ao 1º ponto, que agora é o último clique
-                    extra["cotas"] = [v - sobe[-1] for v in sobe[::-1]]
-                    extra["z"] = extra.get("z", E.pavimento(viewport.scene)["cota"]) + sobe[-1]
-            if self.tipo == "malha":              # as cotas são relativas ao 1º ponto, que é a cota de «z»
-                extra["z"] = self.alturas[0]
+            extra, onde = self._prontos(viewport.scene, onde, self.alturas)
             if self.tipo == "parede" and isinstance(onde, dict):     # cada trecho é uma parede; os encontros se unem
                 base = {"z": E.pavimento(viewport.scene)["cota"], **extra, **onde}
                 extra.pop("cotas", None)
@@ -806,13 +813,65 @@ class FerramentaBIM(Tool):
         viewport.update()
 
     # ---- prévia ----------------------------------------------------------
+    @property
+    def preview_xray(self):
+        return self.tipo == "parede"
+
+    def _tracado_da_previa(self):
+        """(traçado, alturas) das paredes já clicadas mais a que segue o cursor; None se ainda não há parede."""
+        pontos, alturas = [list(p) for p in self.pontos], list(self.alturas)
+        cursor = [float(v) for v in self.cursor[:2]]
+        if self.metodo in CURVAS:
+            return (self._arco(cursor), alturas) if len(pontos) == 2 else None
+        if self.metodo == "retangular" or self.metodo == "retangular rotacionado" and len(pontos) == 2:
+            return {"pontos": retangulo(*pontos, cursor), "fechada": True}, alturas
+        fechada = self.cliques == 0 and len(pontos) >= 3 and math.dist(cursor, pontos[0]) < 0.05
+        if not fechada and math.dist(cursor, pontos[-1]) > 1e-3:
+            pontos.append(cursor)
+            alturas.append(self.cursor_z if self.cursor_z is not None else self._z(-1))
+        if self.metodo == "contorno":
+            return ({"pontos": pontos, "fechada": True, "forma_planta": FP.POLIGONAL}, alturas) if len(pontos) > 2 else None
+        return ({"pontos": pontos, "fechada": fechada}, alturas) if len(pontos) > 1 else None
+
+    def _paredes_em_construcao(self):
+        """(faces, arestas) das paredes do comando em andamento, que a vista mostra em raio X até ele terminar."""
+        if self.tipo != "parede" or not self.pontos or self.cursor is None:
+            return [], []
+        cena = self.janela.viewport.scene
+        chave = repr((self.metodo, self.pontos, self.alturas, tuple(self.cursor), self.cursor_z, self.nivel, self.giro,
+                      self.parametros, E.pavimento(cena)))
+        if chave != self._previa[0]:                        # a vista pergunta várias vezes por quadro
+            self._previa = (chave, *self._montar_previa(cena))
+        return self._previa[1:]
+
+    def _montar_previa(self, cena):
+        cena = copy.copy(cena)
+        cena.materials = dict(cena.materials)               # a prévia não registra material no projeto
+        try:
+            tracado = self._tracado_da_previa()
+            if tracado is None:
+                return [], []
+            extra, onde = self._prontos(cena, *tracado)
+            d = E._novo_dado(cena, "parede", {**extra, **onde})
+            try:
+                grupos = [E._solido(d, "")]                 # uma parede só: os cantos já saem em meia-esquadria
+            except ValueError:                              # oitão e topo inclinado só existem trecho a trecho
+                grupos = [E._solido(t, "") for t in E.trechos(d)]
+        except ValueError:                                  # ainda não forma uma parede: fica só o traço
+            return [], []
+        return ([f for g in grupos for f in g.mesh.faces],
+                [(a.v0.position, a.v1.position) for g in grupos for a in g.mesh.edges if not (a.soft or a.hidden)])
+
+    def preview_faces(self):
+        return self._paredes_em_construcao()[0]
+
     def value_label(self):
         """Junto do cursor: antes do 1º clique, a cota que ele vai fixar; depois, o comprimento do trecho."""
         if self.tipo in PLANAS and not self.pontos and self.cursor is not None and self._cota_mostrada is not None:
             z = self._cota_mostrada
             return f"cota {z:+.2f} m".replace(".", ","), QVector3D(self.cursor[0], self.cursor[1], z)
         if self.diagonal_span or self.metodo in _CLIQUES or self.metodo == "furo circular":
-            trechos = self.rubber_band_lines()          # retângulo e raio: só enquanto é um traço
+            trechos = self._traco()          # retângulo e raio: só enquanto é um traço
             if len(trechos) != 1:
                 return None
             a, b = trechos[0]
@@ -826,6 +885,9 @@ class FerramentaBIM(Tool):
         return fmt_len((b - a).length()), (a + b) * 0.5
 
     def rubber_band_lines(self):
+        return [*self._traco(), *self._paredes_em_construcao()[1]]
+
+    def _traco(self):
         if self.tipo == "pilar" and self.cursor is not None and self.metodo in (None, "simples", "rotacionado"):
             return self._contorno_do_pilar()
         if not self.pontos or self.cursor is None:

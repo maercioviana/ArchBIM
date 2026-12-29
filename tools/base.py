@@ -791,3 +791,7 @@ class Tool(ABC):
         that have no solid preview default to an empty list.
         """
         return []
+
+    #: True shows :meth:`preview_faces` as X-ray whatever the style (its
+    #: opacity still comes from the style): what is forming hides nothing.
+    preview_xray: bool = False

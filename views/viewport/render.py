@@ -3203,7 +3203,8 @@ class RenderMixin:
         """X-ray holds for what a tool drags too: its faces take the style's
         opacity and write no depth, or the mover hid what was behind it."""
         style = self._effective_style()
-        if not xray_enabled(style) or base_face_mode(style) == "wireframe":
+        if not getattr(self.active_tool, "preview_xray", False) and (
+                not xray_enabled(style) or base_face_mode(style) == "wireframe"):
             return
         self._program.setUniformValue1f(
             self._loc_xray_opacity, style.xray_opacity / 100.0 if on else 1.0)

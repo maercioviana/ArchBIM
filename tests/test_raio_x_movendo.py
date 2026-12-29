@@ -106,3 +106,45 @@ def test_faces_arrastadas_ficam_transparentes_no_raio_x(cube_viewport):
     finally:
         vp.active_tool = original
     assert cor[2] > 60 and cor[0] > cor[1]
+
+@pytest.mark.parametrize("modo", ["textures", "shaded", "hidden_line"])
+def test_na_vista_a_parede_em_construcao_deixa_ver_o_que_esta_atras(cube_viewport, modo):
+    from types import SimpleNamespace
+
+    from archbim.ferramentas import FerramentaBIM
+    from core.history import History
+    vp = cube_viewport
+    vp.history = History(vp.scene)
+    vp.scene.clear()
+    vp.scene.show_axes = False
+    vp.scene.display_style = Style(face_mode=modo, edges=False, profiles=False, sky=False, background=(1, 1, 1))
+    vp.camera.set_view("front")
+    vp.camera.perspective = False
+    vp.camera.distance = 8
+    m = Mesh()
+    f = m.add_face([V(-9, 3, -9), V(9, 3, -9), V(9, 3, 9), V(-9, 3, 9)])
+    f.attrs["color"] = (0.0, 0.0, 1.0)
+    vp.scene.groups.append(Group(m))
+    vp.scene.version += 1
+
+    def centro():
+        vp.update()
+        QApplication.processEvents()
+        c = vp.grabFramebuffer()
+        c = c.pixelColor(c.width() // 2 + 7, c.height() // 2 + 9)
+        return c.red(), c.green(), c.blue()
+
+    fundo = centro()
+    t = FerramentaBIM("parede", SimpleNamespace(viewport=vp), {"cor": "#ff0000", "altura": 2.8, "elevacao": -1.4})
+    vp.active_tool = t
+    t._ponto(vp, (-3, 0))
+    t.cursor = (3, 0)
+    construindo = centro()
+    t._ponto(vp, (3, 0))
+    t.terminar(vp)
+    vp.scene.version += 1
+    pronta = centro()
+    vp.active_tool = None
+    assert construindo != fundo and construindo != pronta
+    if modo != "hidden_line":
+        assert construindo[0] > fundo[0] + 40 and construindo[2] > pronta[2] + 15
