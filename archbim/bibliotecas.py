@@ -9,17 +9,16 @@ from pathlib import Path
 
 from core.paths import app_root, user_log_dir
 
-EXTENSOES = (".skp", ".igz", ".ifc", ".dae", ".obj", ".stl", ".glb")
+EXTENSOES = (".skp", ".igz", ".ifc", ".dae", ".obj", ".stl", ".glb", ".gsm")
 LIMITE = 3000
 
 SEM_LEITURA = (
-    "As bibliotecas do Revit (.rfa) e do ArchiCAD (.gsm, .lcf) são formatos fechados: o ArchBIM não consegue "
-    "abri-las, e nenhum leitor livre consegue.\n\n"
+    "Objetos do ArchiCAD (.gsm) e componentes do SketchUp (.skp) abrem direto.\n\n"
+    "As famílias do Revit (.rfa) e as bibliotecas do ArchiCAD num arquivo só (.lcf) não abrem. "
     "Para usar uma peça delas:\n"
     "1. No Revit ou no ArchiCAD, coloque a peça num projeto vazio.\n"
     "2. Exporte em IFC.\n"
-    "3. Salve o IFC numa pasta sua e adicione a pasta aqui, em «Adicionar pasta».\n\n"
-    "Componentes do SketchUp (.skp) abrem direto.")
+    "3. Salve o IFC numa pasta sua e adicione a pasta aqui, em «Adicionar pasta».")
 
 
 def _arquivo_pastas() -> Path:
@@ -109,8 +108,8 @@ def unidade_do_cad(caminho) -> float:
         return suggest_unit_scale(open_document(dxf))[0] or 0.0
 
 
-def carregar(caminho, escala=1.0):
-    """O arquivo lido numa cena própria; levanta exceção se não der para ler."""
+def carregar(caminho, escala=1.0, avisos=None):
+    """O arquivo lido numa cena própria; levanta exceção se não der para ler. ``avisos`` recebe o que ficou de fora."""
     from core.scene import Scene
 
     caminho = Path(caminho)
@@ -137,6 +136,13 @@ def carregar(caminho, escala=1.0):
     elif ext == ".stl":
         from formats.stl import load_stl
         load_stl(cena, caminho, scale=escala)
+    elif ext == ".gsm":
+        from . import gsm
+        faltou = gsm.carregar(cena, caminho)
+        if faltou and not cena.groups:
+            raise ValueError("; ".join(faltou))
+        if avisos is not None:
+            avisos.extend(faltou)
     elif ext in (".dxf", ".dwg"):
         from formats.dxf_in import load_dxf
         with _como_dxf(caminho) as dxf:
@@ -146,11 +152,11 @@ def carregar(caminho, escala=1.0):
     return cena
 
 
-def componente(cena_destino, caminho, escala=1.0):
+def componente(cena_destino, caminho, escala=1.0, avisos=None):
     """O arquivo como um componente pronto para colocar; None se não tiver geometria."""
     from core.insert import import_document_as_component
 
-    comp = import_document_as_component(cena_destino, carregar(caminho, escala), Path(caminho).stem)
+    comp = import_document_as_component(cena_destino, carregar(caminho, escala, avisos), Path(caminho).stem)
     if comp is not None:
         comp.source = Path(caminho).name
     return comp

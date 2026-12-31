@@ -39,10 +39,12 @@ Versão atual: 0.43.0. O programa está em desenvolvimento; leia os [limites con
 
 | | Formatos |
 | --- | --- |
-| Abre | IGZ, SKP, IFC, DWG (até a versão 2018), DXF, DAE, OBJ, STL, GLB |
+| Abre | IGZ, SKP, IFC, DWG (até a versão 2018), DXF, DAE, OBJ, STL, GLB, GSM |
 | Exporta | IFC, DXF, DAE, OBJ, STL, glTF, USD, PDF |
 
-Arquivos do Revit e do ArchiCAD (.rvt, .rfa, .pln, .gsm) são fechados. Exporte em IFC no programa de origem.
+Os objetos do ArchiCAD (.gsm) entram como componente, com as medidas salvas no arquivo. Alguns dependem de macros da biblioteca do ArchiCAD: sem ela no computador, o programa avisa o que faltou.
+
+Arquivos .rvt, .rfa, .pln e .lcf são fechados. Exporte em IFC no programa de origem.
 
 ## Instalar
 

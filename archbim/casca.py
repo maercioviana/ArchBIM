@@ -105,13 +105,13 @@ ANGULOS_POLARES = (90, 45, 30, 22.5, 15, 5)
 #: Formatos fechados: nenhum leitor livre; a saída é exportar no programa de origem.
 FECHADOS = {
     **dict.fromkeys((".rvt", ".rfa", ".rte", ".rft"), ("Autodesk Revit", "IFC (ou DWG)")),
-    **dict.fromkeys((".pln", ".pla", ".tpl", ".gsm", ".lcf", ".mod", ".bpn"), ("Graphisoft ArchiCAD", "IFC (ou DWG)")),
+    **dict.fromkeys((".pln", ".pla", ".tpl", ".lcf", ".mod", ".bpn"), ("Graphisoft ArchiCAD", "IFC (ou DWG)")),
     **dict.fromkeys((".nwd", ".nwf", ".nwc"), ("Autodesk Navisworks", "IFC")),
     **dict.fromkeys((".fcstd",), ("FreeCAD", "IFC, DXF ou OBJ")),
     **dict.fromkeys((".blend",), ("Blender", "IFC, glTF ou OBJ")),
     **dict.fromkeys((".3ds", ".max", ".fbx"), ("3ds Max / FBX", "glTF, OBJ ou COLLADA")),
 }
-ABRIVEIS = (".igz", ".ifc", ".skp", ".dwg", ".dxf", ".dae", ".obj", ".stl", ".glb")
+ABRIVEIS = (".igz", ".ifc", ".skp", ".dwg", ".dxf", ".dae", ".obj", ".stl", ".glb", ".gsm")
 
 FOLHA = """
 QMainWindow, QToolBar, QDockWidget, QStatusBar { background: #d9dadc; color: #1f2327; }
@@ -1283,7 +1283,7 @@ class Casca:
 
     def _abridores(self):
         """Duplo clique, linha de comando e Abrir recentes também passam por aqui."""
-        for ext in (".ifc", *FECHADOS, ".obj", ".stl", ".glb"):
+        for ext in (".ifc", *FECHADOS, ".obj", ".stl", ".glb", ".gsm"):
             self.janela.file_openers[ext] = self.abrir_arquivo
 
     # ---- ferramentas e caixa de informações ------------------------------
@@ -2847,7 +2847,7 @@ class Casca:
             filtrar(self.biblioteca.topLevelItem(i), False)
 
     def adicionar_pasta(self):
-        pasta = QFileDialog.getExistingDirectory(self.janela, "Pasta com componentes (.skp, .ifc, .igz…)")
+        pasta = QFileDialog.getExistingDirectory(self.janela, "Pasta com componentes (.skp, .gsm, .ifc, .igz…)")
         if not pasta:
             return
         try:
@@ -2866,10 +2866,11 @@ class Casca:
             escala = self.janela._obj_unit(caminho)
             if escala is None:
                 return None
+        avisos = []
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             self.janela.viewport.end_group_edit()
-            comp = bibliotecas.componente(self.cena, caminho, escala)
+            comp = bibliotecas.componente(self.cena, caminho, escala, avisos)
         except Exception as erro:  # noqa: BLE001 - arquivo de terceiros: mostrar, não derrubar
             comp, falha = None, str(erro)
         else:
@@ -2879,6 +2880,8 @@ class Casca:
         if comp is None:
             self._avisar(f"Não foi possível usar {caminho.name}: {falha}")
             return None
+        if avisos:
+            self._avisar(f"{caminho.name} foi lido, mas pode estar incompleto:\n\n- " + "\n- ".join(avisos))
         self.janela._start_place(comp, anchor=QVector3D(0, 0, 0))
         self.janela.viewport.setFocus()
         self.janela.viewport.flash_status(f"{comp.name}: clique onde quer colocar", 6000)
@@ -3305,6 +3308,8 @@ class Casca:
                 f"«{caminho.name}» é um formato fechado do {programa}; o ArchBIM não consegue lê-lo.\n\n"
                 f"No {programa}, exporte como {saida} e abra o arquivo exportado.")
             return False
+        if ext == ".gsm":
+            return self.inserir_arquivo(caminho) is not None
         try:
             if ext == ".ifc":
                 QApplication.setOverrideCursor(Qt.WaitCursor)

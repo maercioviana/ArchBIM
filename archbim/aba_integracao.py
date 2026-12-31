@@ -230,6 +230,11 @@ def carregar(c):
     return c.inserir_arquivo(Path(caminho)) if caminho else None
 
 
+def importar_gsm(c):
+    caminho, _ = QFileDialog.getOpenFileName(c.janela, "Importar objeto do ArchiCAD", "", "Objeto do ArchiCAD (*.gsm)")
+    return c.inserir_arquivo(Path(caminho)) if caminho else None
+
+
 def importar_ifc(c):
     caminho, _ = QFileDialog.getOpenFileName(c.janela, "Importar IFC", "", FILTRO_IFC)
     return c.abrir_arquivo(Path(caminho)) if caminho else None
@@ -261,6 +266,7 @@ def grupos(c):
             ("Importar PDF em escala…", "PDF", "pdf", lambda: importar_pdf(c)),
             ("Importar imagem…", "Imagem", "imagem", I + "Imagem (PNG / JPG)"),
             ("Importar modelo 3D", "Modelo\n3D", "objeto", [(n, I + n) for n in IMPORTAR_3D]),
+            ("Importar objeto do ArchiCAD (.gsm)…", "Objeto\nArchiCAD", "objeto", lambda: importar_gsm(c)),
             ("Topografia e mapas", "Topografia", "malha", [(n, I + n) for n in IMPORTAR_TERRENO])]),
         ("Carregar da biblioteca", [
             ("Carregar componente de um arquivo…", "Carregar\ncomponente", "carregar", lambda: carregar(c)),
