@@ -73,7 +73,7 @@ plugins = [*(ROOT / 'plugins').rglob('*.py'), *(ROOT / 'examples/extensions').rg
 hiddenimports = importados(plugins)
 hiddenimports += ['PySide6.QtOpenGL', 'PySide6.QtOpenGLWidgets', 'PySide6.QtNetwork', 'PySide6.QtMultimedia',
                   'PySide6.QtSvg', 'core.text3d', 'core.textlabel', 'core._native', 'core.solids', 'tools.solid_tools',
-                  'manifold3d', 'truststore', 'formats.clip', 'formats.gltf', 'tools.place_group', 'tools.paste',
+                  'manifold3d', 'truststore', 'rhino3dm', 'formats.clip', 'formats.gltf', 'tools.place_group', 'tools.paste',
                   'georef.points', 'georef.terrain', 'georef.dem', 'georef.profile']
 hiddenimports += collect_submodules('ezdxf') + collect_submodules('archbim')
 datas += collect_data_files('ezdxf')

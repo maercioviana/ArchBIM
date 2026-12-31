@@ -23,7 +23,7 @@ PACOTE = OBRA / "dist" / "ArchBIM"
 MAKENSIS = Path(r"C:\Program Files (x86)\NSIS\makensis.exe")
 BIBLIOTECAS = ["PySide6", "PySide6_Essentials", "PySide6_Addons", "shiboken6", "ezdxf", "numpy", "manifold3d",
                "ifcopenshell", "shapely", "openskp", "defusedxml", "mapbox_earcut", "lark", "isodate", "python-dateutil",
-               "truststore", "fonttools", "pyparsing", "typing_extensions", "pyinstaller"]
+               "truststore", "rhino3dm", "fonttools", "pyparsing", "typing_extensions", "pyinstaller"]
 FORA_DO_ZIP = {"__pycache__", ".pytest_cache", "build", "dist", ".git"}
 
 

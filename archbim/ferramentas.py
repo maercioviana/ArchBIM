@@ -200,6 +200,7 @@ class FerramentaBIM(Tool):
     uses_snap = True
     vcb_label = "Comprimento"
     wireframe_color = (0.05, 0.35, 0.75, 1.0)
+    placed_by_drag = True                           # soltar um item da biblioteca no desenho é o 1º clique
 
     def __init__(self, tipo, janela, parametros: dict) -> None:
         self.tipo = tipo

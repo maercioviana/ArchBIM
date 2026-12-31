@@ -2,6 +2,7 @@
 """Aba e menu «Integração»: vincular, importar, carregar da biblioteca e trocar com os programas parceiros."""
 from __future__ import annotations
 
+import struct
 import time
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDial
                                QHBoxLayout, QInputDialog, QLabel, QMessageBox, QProgressDialog, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
 
-from . import bibliotecas, elementos as E, integracao as IT, revit, vinculos as V
+from . import bibliotecas, elementos as E, gsm, integracao as IT, revit, vinculos as V
 
 FILTRO_CAD = "Desenhos do AutoCAD (*.dwg *.dxf)"
 FILTRO_IFC = "Modelo BIM (*.ifc)"
@@ -19,7 +20,7 @@ IMPORTAR_3D = ("SKP (.skp)", "Documento IngeTrazo como componente (.igz)", "COLL
                "Wavefront OBJ (.obj)", "Malha STL (*.stl)")
 IMPORTAR_TERRENO = ("Pontos de levantamento CSV (UTM)", "Georreferenciamento (KML / GeoJSON)", "Ortomosaico (GeoTIFF)",
                     "Malha fotogramétrica (WebODM)", "Nuvem de pontos (LAS / PLY / XYZ)")
-FILTRO_3D = "Modelos 3D (*.skp *.igz *.dae *.glb *.obj *.stl)"
+FILTRO_3D = "Modelos 3D (*.skp *.igz *.dae *.glb *.obj *.stl *.3dm *.kmz)"
 
 
 def _projeto(c):
@@ -233,7 +234,35 @@ def carregar(c):
 
 
 def importar_gsm(c):
-    caminho, _ = QFileDialog.getOpenFileName(c.janela, "Importar objeto do ArchiCAD", "", "Objeto do ArchiCAD (*.gsm)")
+    caminho, _ = QFileDialog.getOpenFileName(c.janela, "Importar objeto do ArchiCAD", "",
+                                             "Objetos e bibliotecas do ArchiCAD (*.gsm *.lcf *.libpack)")
+    if Path(caminho).suffix.lower() in (".lcf", ".libpack"):
+        return importar_lcf(c, Path(caminho))
+    return c.inserir_arquivo(Path(caminho)) if caminho else None
+
+
+def importar_lcf(c, caminho):
+    """Os objetos de um .lcf vão para a biblioteca; devolve a pasta, ou None se nenhum entrou."""
+    QApplication.setOverrideCursor(Qt.WaitCursor)
+    try:
+        pasta, bons, ruins = gsm.extrair(caminho)
+    except (OSError, ValueError, struct.error) as erro:
+        c._avisar(f"Não foi possível abrir {caminho.name}: {erro}")
+        return None
+    finally:
+        QApplication.restoreOverrideCursor()
+    c._encher_biblioteca()
+    texto = f"{bons} objetos de {caminho.name} estão na biblioteca, em «Biblioteca ArchiCAD: {pasta.name}»." if bons else \
+        f"{caminho.name} não tem objetos que o ArchBIM possa ler."
+    if ruins:
+        texto += f"\n\n{ruins} estão protegidos ou danificados e ficaram de fora."
+    c._avisar(texto)
+    return pasta if bons else None
+
+
+def importar_modelo(c):
+    caminho, _ = QFileDialog.getOpenFileName(c.janela, "Importar modelo do Rhino ou do Google Earth", "",
+                                             "Rhino e Google Earth (*.3dm *.kmz)")
     return c.inserir_arquivo(Path(caminho)) if caminho else None
 
 
@@ -349,7 +378,7 @@ def grupos(c):
         ("Vincular", [
             ("Vincular CAD (DWG ou DXF)…", "Vincular\nCAD", "vinculo_cad", lambda: vincular(c, FILTRO_CAD)),
             ("Vincular IFC…", "Vincular\nIFC", "vinculo_ifc", lambda: vincular(c, FILTRO_IFC)),
-            ("Vincular modelo 3D (SketchUp, IngeTrazo, DAE, GLB, OBJ, STL)…", "Vincular\nmodelo 3D", "vinculo_3d", lambda: vincular(c, FILTRO_3D)),
+            ("Vincular modelo 3D (SketchUp, IngeTrazo, DAE, GLB, OBJ, STL, Rhino, KMZ)…", "Vincular\nmodelo 3D", "vinculo_3d", lambda: vincular(c, FILTRO_3D)),
             ("Gerenciar vínculos…", "Gerenciar\nvínculos", "vinculos", lambda: gerenciar(c))]),
         ("Importar", [
             ("Importar CAD", "CAD", "cad", [("AutoCAD DWG…", I + "AutoCAD DWG (.dwg)"), ("AutoCAD DXF…", I + "AutoCAD DXF (.dxf)")]),
@@ -357,7 +386,8 @@ def grupos(c):
             ("Importar PDF em escala…", "PDF", "pdf", lambda: importar_pdf(c)),
             ("Importar imagem…", "Imagem", "imagem", I + "Imagem (PNG / JPG)"),
             ("Importar modelo 3D", "Modelo\n3D", "objeto", [(n, I + n) for n in IMPORTAR_3D]),
-            ("Importar objeto do ArchiCAD (.gsm)…", "Objeto\nArchiCAD", "objeto", lambda: importar_gsm(c)),
+            ("Importar do Rhino ou do Google Earth (.3dm, .kmz)…", "Rhino e\nEarth", "objeto", lambda: importar_modelo(c)),
+            ("Importar objeto ou biblioteca do ArchiCAD (.gsm, .lcf)…", "Objeto\nArchiCAD", "objeto", lambda: importar_gsm(c)),
             ("Importar famílias do Revit (.rfa)…", "Famílias\nRevit", "objeto", lambda: importar_rfa(c)),
             ("Topografia e mapas", "Topografia", "malha", [(n, I + n) for n in IMPORTAR_TERRENO])]),
         ("Carregar da biblioteca", [

@@ -510,7 +510,8 @@ class InteractionMixin:
             from tools.place_group import PlaceGroupTool
             starter()
             tool = self.active_tool
-            if not isinstance(tool, PlaceGroupTool):
+            if not (isinstance(tool, PlaceGroupTool)
+                    or getattr(tool, "placed_by_drag", False)):
                 tool = None
             state = self._place_drag_state = (starter, tool)
         if state[1] is None or self.active_tool is not state[1]:

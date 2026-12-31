@@ -62,7 +62,7 @@ from . import aba_telhados
 from . import aba_modelagem, aba_passeio
 from . import acabamentos as AC
 from . import anotacao as AN
-from . import reforma
+from . import reforma, soltar
 from . import vista as VT
 from .ferramentas import FUROS, METODOS, MODOS, EscolherElemento, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
 from .faixa import Faixa
@@ -105,13 +105,14 @@ ANGULOS_POLARES = (90, 45, 30, 22.5, 15, 5)
 #: Formatos fechados: nenhum leitor livre; a saída é exportar no programa de origem.
 FECHADOS = {
     **dict.fromkeys((".rvt", ".rte", ".rft"), ("Autodesk Revit", "IFC (ou DWG)")),
-    **dict.fromkeys((".pln", ".pla", ".tpl", ".lcf", ".mod", ".bpn"), ("Graphisoft ArchiCAD", "IFC (ou DWG)")),
+    **dict.fromkeys((".pln", ".pla", ".tpl", ".mod", ".bpn"), ("Graphisoft ArchiCAD", "IFC (ou DWG)")),
     **dict.fromkeys((".nwd", ".nwf", ".nwc"), ("Autodesk Navisworks", "IFC")),
     **dict.fromkeys((".fcstd",), ("FreeCAD", "IFC, DXF ou OBJ")),
     **dict.fromkeys((".blend",), ("Blender", "IFC, glTF ou OBJ")),
     **dict.fromkeys((".3ds", ".max", ".fbx"), ("3ds Max / FBX", "glTF, OBJ ou COLLADA")),
 }
-ABRIVEIS = (".igz", ".ifc", ".skp", ".dwg", ".dxf", ".dae", ".obj", ".stl", ".glb", ".gsm", ".rfa")
+ABRIVEIS = (".igz", ".ifc", ".skp", ".dwg", ".dxf", ".dae", ".obj", ".stl", ".glb", ".gsm", ".rfa", ".lcf", ".libpack", ".3dm",
+            ".kmz")
 
 FOLHA = """
 QMainWindow, QToolBar, QDockWidget, QStatusBar { background: #d9dadc; color: #1f2327; }
@@ -249,6 +250,8 @@ class Conferencia(QDialog):
 
 
 class Casca:
+    fechados = FECHADOS
+
     def __init__(self, janela):
         self.janela = janela
         self.menus = _menus(janela)
@@ -289,6 +292,7 @@ class Casca:
         self.regua = regua.Regua(self)                     # instalados depois: recebem o clique antes
         self.alt_clique = parametros.AltClique(self)
         self.segurar_clique = SegurarClique(self)
+        self.soltar = soltar.Soltar(self, (*ABRIVEIS, *FECHADOS))
         self.capturado, self.painel3d = None, None
         janela.viewport._archbim_overlay = self._sobre_a_vista
         self.corte_aberto = None                         # uid do último corte aberto ou criado
@@ -539,8 +543,7 @@ class Casca:
         self.navegador = QTreeWidget()
         self.navegador.setHeaderHidden(True)
         self.navegador.itemClicked.connect(self._navegar)
-        self.biblioteca = QTreeWidget()
-        self.biblioteca.setHeaderHidden(True)
+        self.biblioteca = soltar.Biblioteca(self)
         self.biblioteca.itemClicked.connect(self._usar_item)
         painel = QWidget(objectName="info")
         v = QVBoxLayout(painel)
@@ -1283,7 +1286,7 @@ class Casca:
 
     def _abridores(self):
         """Duplo clique, linha de comando e Abrir recentes também passam por aqui."""
-        for ext in (".ifc", *FECHADOS, ".obj", ".stl", ".glb", ".gsm", ".rfa"):
+        for ext in (".ifc", *FECHADOS, ".obj", ".stl", ".glb", ".gsm", ".rfa", ".lcf", ".libpack", ".3dm", ".kmz"):
             self.janela.file_openers[ext] = self.abrir_arquivo
 
     # ---- ferramentas e caixa de informações ------------------------------
@@ -2825,7 +2828,8 @@ class Casca:
                 item.setData(0, Qt.UserRole, ("arquivo", str(caminho)))
 
         for titulo, pasta in bibliotecas.pastas():
-            conteudo = bibliotecas.listar(pasta)
+            fundo = 8 if titulo.startswith("Biblioteca ArchiCAD") else 4      # as da Graphisoft têm mais níveis
+            conteudo = bibliotecas.listar(pasta, fundo)
             if conteudo["pastas"] or conteudo["arquivos"]:
                 arquivos(QTreeWidgetItem(self.biblioteca, [titulo]), conteudo)
         ajuda = QTreeWidgetItem(self.biblioteca, ["Revit e ArchiCAD: como usar"])
@@ -2847,7 +2851,7 @@ class Casca:
             filtrar(self.biblioteca.topLevelItem(i), False)
 
     def adicionar_pasta(self):
-        pasta = QFileDialog.getExistingDirectory(self.janela, "Pasta com componentes (.skp, .gsm, .rfa, .ifc, .igz…)")
+        pasta = QFileDialog.getExistingDirectory(self.janela, "Pasta com componentes (.skp, .gsm, .rfa, .3dm, .ifc, .igz…)")
         if not pasta:
             return
         try:
@@ -2907,6 +2911,10 @@ class Casca:
             self.selecionados = alvo
             self._editar_selecionados(mudancas_do_item(tipo, params))
             return
+        self.criar_do_item(tipo, params)
+
+    def criar_do_item(self, tipo, params):
+        """A ferramenta do item da biblioteca, pronta para criar um elemento novo."""
         self.parametros[tipo].clear()
         self.parametros[tipo].update({**parametros_de(tipo), **params})
         self._visto = None
@@ -3312,7 +3320,9 @@ class Casca:
                 f"«{caminho.name}» é um formato fechado do {programa}; o ArchBIM não consegue lê-lo.\n\n"
                 f"No {programa}, exporte como {saida} e abra o arquivo exportado.")
             return False
-        if ext in (".gsm", ".rfa"):
+        if ext in (".lcf", ".libpack"):
+            return aba_integracao.importar_lcf(self, caminho) is not None
+        if ext in (".gsm", ".rfa", ".3dm", ".kmz"):
             return self.inserir_arquivo(caminho) is not None
         try:
             if ext == ".ifc":

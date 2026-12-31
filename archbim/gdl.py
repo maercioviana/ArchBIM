@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import gdl_formas as F
+from . import gdl_formas as F, gsm_binario
 
 PASSOS = 3_000_000                 # um script com laço sem fim para aqui
 FUNDO = 40                         # macros dentro de macros
@@ -668,7 +668,7 @@ class Maquina:
         self.matrizes, self.base = [np.eye(4)], 1
         self.pilha, self.vars, self.nomes = [], {}, ()
         self.estado, self.grupos, self.passos, self.fundo = _Estado(), {}, 0, 0
-        self.programas, self.prim = {}, F.Primitivas()
+        self.programas, self.prim, self.objeto = {}, F.Primitivas(), None
 
     # variáveis
     def var(self, nome):
@@ -721,7 +721,7 @@ class Maquina:
     def rodar(self, objeto, vals=None):
         """O objeto inteiro: script mestre e depois o 3D. Devolve o que o END entregou."""
         self.vars = {**{k: copiar(v) for k, v in objeto.parametros.items()}, **(vals or {})}
-        self.nomes = tuple(objeto.parametros)
+        self.nomes, self.objeto = tuple(objeto.parametros), objeto
         for nome, chave in (("symb_a_size", "a"), ("symb_b_size", "b"), ("symb_z_size", "zzyzx")):
             self.vars[nome] = self.vars.get(chave, 0.0)
         self.pilha = []
@@ -833,7 +833,7 @@ class Maquina:
         if self.fundo >= FUNDO:
             raise GdlErro("macros chamando macros sem parar")
         self._fechar_primitivas()
-        guarda = (self.vars, self.nomes, self.pilha, self.estado, self.base, self.grupos, self.prim)
+        guarda = (self.vars, self.nomes, self.pilha, self.estado, self.base, self.grupos, self.prim, self.objeto)
         n = len(self.matrizes)
         herdados = {k: self.vars.get(k) for k in self.nomes if k in objeto.parametros} if todos else {}
         self.estado = _Estado(**vars(self.estado))
@@ -852,7 +852,7 @@ class Maquina:
         finally:
             self.fundo -= 1
             del self.matrizes[n:]
-            self.vars, self.nomes, self.pilha, self.estado, self.base, self.grupos, self.prim = guarda
+            self.vars, self.nomes, self.pilha, self.estado, self.base, self.grupos, self.prim, self.objeto = guarda
         # um vetor entra inteiro na variável; só se faltam valores é que ele se espalha por várias
         if len(retorno) < len(devolvidos):
             retorno = [x for v in retorno for x in _espalhar(v)]
@@ -910,7 +910,7 @@ class Maquina:
             raise GdlErro("letras em 3D não são lidas")
         forma = F.FORMAS.get(nome)
         if forma is None:
-            raise GdlErro("parte gravada em formato binário" if nome == "binary" else "comando ainda não tratado")
+            raise GdlErro("comando ainda não tratado")
         self._fechar_primitivas()
         self.prim = F.Primitivas()                      # um sólido pronto recomeça a numeração dos vértices
         if not self.estado.fio:
@@ -971,6 +971,25 @@ class Maquina:
             return
         for corpo in dentro:
             self.alvo.extend(corte.cortador(corpo, self.avisos))
+
+    def _f_binary(self, _nome, a):
+        """BINARY modo, seção, elemento: o desenho pronto que o objeto traz gravado."""
+        modo, secao, elemento = (int(num(v)) for v in [*a, *(0, 1, 0)[len(a):]][:3])
+        if secao not in self.objeto.binarios:
+            raise GdlErro(f"a parte {secao} da geometria gravada não está no arquivo")
+        corpos, materiais = gsm_binario.ler(self.objeto.binarios[secao])
+        self._fechar_primitivas()
+        self.prim = F.Primitivas()
+        for i, faces in enumerate(corpos, 1):
+            if elemento in (0, i):
+                novas = []
+                for loops, k in faces:
+                    # modo 0: a superfície em vigor; nos outros, a que veio gravada
+                    mat = materiais[k - 1][0] if modo and 0 < k <= len(materiais) else self.estado.material
+                    if mat is not self.estado.material:
+                        self.cores.setdefault(mat, materiais[k - 1][1])
+                    novas.append((loops, mat))
+                self._entregar(F.Corpo(novas).levar(self.matrizes[-1]))
 
     def _f_group(self, _nome, a):
         self._fechar_primitivas()

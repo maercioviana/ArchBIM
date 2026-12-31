@@ -9,16 +9,18 @@ from pathlib import Path
 
 from core.paths import app_root, user_log_dir
 
-EXTENSOES = (".skp", ".igz", ".ifc", ".dae", ".obj", ".stl", ".glb", ".gsm", ".rfa")
+EXTENSOES = (".skp", ".igz", ".ifc", ".dae", ".obj", ".stl", ".glb", ".gsm", ".rfa", ".3dm", ".kmz")
 LIMITE = 3000
 
 SEM_LEITURA = (
-    "Objetos do ArchiCAD (.gsm) e componentes do SketchUp (.skp) abrem direto.\n\n"
+    "Objetos do ArchiCAD (.gsm), do SketchUp (.skp), do Rhino (.3dm) e do Google Earth (.kmz) abrem direto.\n\n"
+    "Uma biblioteca do ArchiCAD num arquivo só (.lcf) também: use Abrir ou «Importar objeto do ArchiCAD», e os objetos dela "
+    "ficam em «Biblioteca ArchiCAD», aqui na lista. O ArchiCAD não precisa estar instalado.\n\n"
     "As famílias do Revit (.rfa) são lidas pelo Revit 2026 ou mais novo, que precisa estar neste computador: o ArchBIM o abre, "
     "converte e guarda as peças em «Famílias do Revit». Depois de convertidas, elas abrem também sem o Revit: "
     "basta levar a pasta Documentos\\ArchBIM\\Biblioteca Revit para o outro computador.\n\n"
-    "As bibliotecas do ArchiCAD num arquivo só (.lcf) não abrem. Para usar uma peça delas, ou uma família sem ter o Revit 2026:\n"
-    "1. No ArchiCAD ou no Revit, coloque a peça num projeto vazio.\n"
+    "Para usar uma família sem ter o Revit 2026:\n"
+    "1. Noutro computador com o Revit, coloque a peça num projeto vazio.\n"
     "2. Exporte em IFC.\n"
     "3. Salve o IFC numa pasta sua e adicione a pasta aqui, em «Adicionar pasta».")
 
@@ -53,8 +55,12 @@ def pastas_sketchup() -> list:
 def pastas() -> list:
     """[(título, pasta)] só das que existem."""
     saida = [(f"{p.parent.parent.name} - componentes", p) for p in pastas_sketchup()[:1]]
-    from . import revit
+    from . import gsm, revit
     saida.append(("Famílias do Revit", revit.pasta_da_biblioteca()))
+    try:
+        saida += [(f"Biblioteca ArchiCAD: {p.name}", p) for p in sorted(gsm.pasta_da_biblioteca().iterdir())]
+    except OSError:                                     # nenhuma foi importada ainda
+        pass
     saida += [(f"Minha pasta: {p.name or p}", p) for p in pastas_do_usuario()]
     try:
         from core import user_library
@@ -67,6 +73,7 @@ def pastas() -> list:
 
 def listar(pasta, profundidade=4, saldo=None) -> dict:
     """{"pastas": {nome: ...}, "arquivos": [caminhos]} com os formatos que o ArchBIM abre."""
+    from .gsm import SEM_DESENHO
     saldo = [LIMITE] if saldo is None else saldo
     no = {"pastas": {}, "arquivos": []}
     try:
@@ -77,6 +84,8 @@ def listar(pasta, profundidade=4, saldo=None) -> dict:
         if saldo[0] <= 0:
             break
         try:
+            if e.name == SEM_DESENHO:
+                continue
             if e.is_dir(follow_symlinks=False) and profundidade > 0:
                 filho = listar(e.path, profundidade - 1, saldo)
                 if filho["pastas"] or filho["arquivos"]:
@@ -140,9 +149,9 @@ def carregar(caminho, escala=1.0, avisos=None):
     elif ext == ".stl":
         from formats.stl import load_stl
         load_stl(cena, caminho, scale=escala)
-    elif ext == ".gsm":
-        from . import gsm
-        faltou = gsm.carregar(cena, caminho)
+    elif ext in (".gsm", ".3dm", ".kmz"):
+        from . import gsm, kmz, rhino
+        faltou = {".gsm": gsm, ".3dm": rhino, ".kmz": kmz}[ext].carregar(cena, caminho)
         if faltou and not cena.groups:
             raise ValueError("; ".join(faltou))
         if avisos is not None:

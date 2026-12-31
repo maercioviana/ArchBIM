@@ -35,6 +35,9 @@ manifold3d>=3.5.3,<4  # 4.0 dropped FillRule and changes solid booleans (09-12)
 # which fetches a root certificate the fresh installation lacks. MIT, pure Python.
 truststore>=0.10.5; sys_platform == "win32"
 
+# Rhino models (.3dm), archbim/rhino.py. MIT, McNeel's own openNURBS wrapper.
+rhino3dm>=9.2,<10
+
 # --- Development ---
 # < 9.2: from 9.2.0 monkeypatch's undo deletes a name it did not find in the
 # module's own __dict__, and views.viewport hands that deletion to every part.
