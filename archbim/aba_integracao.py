@@ -2,14 +2,16 @@
 """Aba e menu «Integração»: vincular, importar, carregar da biblioteca e trocar com os programas parceiros."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEventLoop, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QLabel, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout)
+                               QHBoxLayout, QInputDialog, QLabel, QMessageBox, QProgressDialog, QPushButton, QSpinBox, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout)
 
-from . import bibliotecas, elementos as E, integracao as IT, vinculos as V
+from . import bibliotecas, elementos as E, integracao as IT, revit, vinculos as V
 
 FILTRO_CAD = "Desenhos do AutoCAD (*.dwg *.dxf)"
 FILTRO_IFC = "Modelo BIM (*.ifc)"
@@ -235,6 +237,95 @@ def importar_gsm(c):
     return c.inserir_arquivo(Path(caminho)) if caminho else None
 
 
+def _ler_no_revit(c, caminhos):
+    """{caminho: dados} lidos pelo Revit, com uma janela de espera; None se a pessoa desistir."""
+    if revit.instalado() is None:
+        c._avisar("Quem lê as famílias (.rfa) é o Revit 2026 ou mais novo, que não foi encontrado neste computador.\n\n"
+                  + bibliotecas.SEM_LEITURA)
+        return None
+    if QMessageBox.question(
+            c.janela, "Famílias do Revit",
+            "O ArchBIM vai abrir o Revit para ler " + (f"{len(caminhos)} famílias" if len(caminhos) > 1 else caminhos[0].name)
+            + " e fechá-lo no fim. Leva um ou dois minutos e só é preciso uma vez por família.\n\n"
+            "Na primeira vez o Revit pergunta se pode carregar o complemento do ArchBIM, que é o leitor: "
+            "escolha «Sempre carregar».", QMessageBox.Ok | QMessageBox.Cancel) != QMessageBox.Ok:
+        return None
+    espera = QProgressDialog("Esperando o Revit…", "Cancelar", 0, len(caminhos), c.janela)
+    espera.setWindowTitle("Famílias do Revit")
+    espera.setWindowModality(Qt.WindowModal)
+    espera.setAutoClose(False)
+    espera.setAutoReset(False)
+    espera.setMinimumDuration(0)
+    try:
+        with revit.Leitura(caminhos) as leitura:
+            while not leitura.terminou():
+                n = leitura.prontas()
+                espera.setValue(n)
+                espera.setLabelText(f"Lendo no Revit: {n} de {len(caminhos)}.\n"
+                                    "Se o Revit perguntar pelo complemento do ArchBIM, escolha «Sempre carregar».")
+                QApplication.processEvents(QEventLoop.AllEvents, 50)
+                if espera.wasCanceled():
+                    leitura.cancelar()
+                    return None
+                time.sleep(0.05)
+            return {a: leitura.resultado(a) for a in caminhos}
+    except (OSError, ValueError) as erro:
+        c._avisar(f"Não foi possível usar o Revit: {erro}")
+        return None
+    finally:
+        espera.close()
+        espera.deleteLater()
+
+
+def converter_familias(c, caminhos) -> dict:
+    """{caminho: [peças]} das famílias aproveitadas; só passa pelo Revit o que ainda não foi convertido."""
+    prontas = {Path(a): revit.convertida(a) for a in caminhos}
+    faltam = [a for a, pecas in prontas.items() if not pecas]
+    dados = _ler_no_revit(c, faltam) if faltam else {}
+    if dados is None:
+        return {}
+    problemas = []
+    QApplication.setOverrideCursor(Qt.WaitCursor)
+    try:
+        for a in faltam:
+            try:
+                prontas[a], avisos = revit.guardar(a, dados[a])
+                problemas += [f"{a.name}: {texto}" for texto in avisos]
+            except Exception as erro:  # noqa: BLE001 - uma família com problema não impede as outras
+                problemas.append(f"{a.name} não entrou: {erro}")
+    finally:
+        QApplication.restoreOverrideCursor()
+    if faltam:
+        c._encher_biblioteca()
+    if problemas:
+        resto = len(problemas) - 15
+        c._avisar("\n".join(problemas[:15]) + (f"\n… e mais {resto}" if resto > 0 else ""))
+    return {a: pecas for a, pecas in prontas.items() if pecas}
+
+
+def peca_do_revit(c, caminho):
+    """A peça (.igz) de uma família, no tipo que a pessoa escolher; None se não houver ou se ela desistir."""
+    pecas = converter_familias(c, [caminho]).get(Path(caminho))
+    if not pecas:
+        return None
+    if len(pecas) == 1:
+        return pecas[0]
+    nomes = [p.stem.removeprefix(f"{Path(caminho).stem} - ") for p in pecas]
+    nome, ok = QInputDialog.getItem(c.janela, "Tipo da família", f"{Path(caminho).stem}: qual tipo colocar?", nomes, 0, False)
+    return pecas[nomes.index(nome)] if ok else None
+
+
+def importar_rfa(c):
+    """Uma família vai para o cursor; várias vão só para a biblioteca."""
+    caminhos, _ = QFileDialog.getOpenFileNames(c.janela, "Importar famílias do Revit", "", "Famílias do Revit (*.rfa)")
+    if len(caminhos) == 1:
+        return c.inserir_arquivo(Path(caminhos[0]))
+    prontas = converter_familias(c, caminhos) if caminhos else {}
+    if prontas:
+        c.janela.viewport.flash_status(f"{len(prontas)} famílias em «Famílias do Revit», na biblioteca", 8000)
+    return prontas or None
+
+
 def importar_ifc(c):
     caminho, _ = QFileDialog.getOpenFileName(c.janela, "Importar IFC", "", FILTRO_IFC)
     return c.abrir_arquivo(Path(caminho)) if caminho else None
@@ -267,6 +358,7 @@ def grupos(c):
             ("Importar imagem…", "Imagem", "imagem", I + "Imagem (PNG / JPG)"),
             ("Importar modelo 3D", "Modelo\n3D", "objeto", [(n, I + n) for n in IMPORTAR_3D]),
             ("Importar objeto do ArchiCAD (.gsm)…", "Objeto\nArchiCAD", "objeto", lambda: importar_gsm(c)),
+            ("Importar famílias do Revit (.rfa)…", "Famílias\nRevit", "objeto", lambda: importar_rfa(c)),
             ("Topografia e mapas", "Topografia", "malha", [(n, I + n) for n in IMPORTAR_TERRENO])]),
         ("Carregar da biblioteca", [
             ("Carregar componente de um arquivo…", "Carregar\ncomponente", "carregar", lambda: carregar(c)),

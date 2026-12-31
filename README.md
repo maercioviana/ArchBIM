@@ -4,7 +4,7 @@ Programa livre de modelagem BIM e 3D para arquitetura e construção civil, em p
 
 No ArchBIM você desenha a edificação com elementos paramétricos (paredes, lajes, telhados, escadas) e tira do mesmo modelo as plantas, os cortes, as pranchas, o quantitativo, o orçamento e o cronograma da obra.
 
-Versão atual: 0.43.0. O programa está em desenvolvimento; leia os [limites conhecidos](#limites-conhecidos) antes de usar em projeto real.
+Versão atual: 0.44.0. O programa está em desenvolvimento; leia os [limites conhecidos](#limites-conhecidos) antes de usar em projeto real.
 
 ![Estudo de massa sobre terreno com curvas de nível no ArchBIM](docs/archbim/massa-e-terreno.png)
 
@@ -39,12 +39,14 @@ Versão atual: 0.43.0. O programa está em desenvolvimento; leia os [limites con
 
 | | Formatos |
 | --- | --- |
-| Abre | IGZ, SKP, IFC, DWG (até a versão 2018), DXF, DAE, OBJ, STL, GLB, GSM |
+| Abre | IGZ, SKP, IFC, DWG (até a versão 2018), DXF, DAE, OBJ, STL, GLB, GSM, RFA (com o Revit 2026) |
 | Exporta | IFC, DXF, DAE, OBJ, STL, glTF, USD, PDF |
 
 Os objetos do ArchiCAD (.gsm) entram como componente, com as medidas salvas no arquivo. Alguns dependem de macros da biblioteca do ArchiCAD: sem ela no computador, o programa avisa o que faltou.
 
-Arquivos .rvt, .rfa, .pln e .lcf são fechados. Exporte em IFC no programa de origem.
+As famílias do Revit (.rfa) são lidas pelo Revit 2026 ou mais novo, que o ArchBIM abre e fecha sozinho. Cada tipo vira uma peça da biblioteca, com as medidas fixas, e daí em diante abre também sem o Revit.
+
+Arquivos .rvt, .pln e .lcf são fechados. Exporte em IFC no programa de origem.
 
 ## Instalar
 

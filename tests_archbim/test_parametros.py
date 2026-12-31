@@ -139,7 +139,7 @@ def test_pasta_de_arquivos(tmp_path):
     E.criar(s, History(s), "pilar", ponto=[0, 0])
     (tmp_path / "sub").mkdir()
     skp_out.save_skp(s, tmp_path / "sub" / "peca.skp")
-    (tmp_path / "familia.rfa").write_bytes(b"x")
+    (tmp_path / "projeto.rvt").write_bytes(b"x")
     conteudo = bibliotecas.listar(tmp_path)
     assert conteudo["arquivos"] == [] and [a.name for a in conteudo["pastas"]["sub"]["arquivos"]] == ["peca.skp"]
     destino = Scene()

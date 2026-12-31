@@ -22,6 +22,7 @@ datas = [
     ('resources/bim/*.json', 'resources/bim'),
     ('resources/textures/*.png', 'resources/textures'),
     ('resources/textures/library.json', 'resources/textures'),
+    ('resources/revit/*', 'resources/revit'),
     ('resources/ui/*.state', 'resources/ui'),
     ('resources/textures/library', 'resources/textures/library'),
     ('resources/components/*.igz', 'resources/components'),

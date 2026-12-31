@@ -9,14 +9,16 @@ from pathlib import Path
 
 from core.paths import app_root, user_log_dir
 
-EXTENSOES = (".skp", ".igz", ".ifc", ".dae", ".obj", ".stl", ".glb", ".gsm")
+EXTENSOES = (".skp", ".igz", ".ifc", ".dae", ".obj", ".stl", ".glb", ".gsm", ".rfa")
 LIMITE = 3000
 
 SEM_LEITURA = (
     "Objetos do ArchiCAD (.gsm) e componentes do SketchUp (.skp) abrem direto.\n\n"
-    "As famílias do Revit (.rfa) e as bibliotecas do ArchiCAD num arquivo só (.lcf) não abrem. "
-    "Para usar uma peça delas:\n"
-    "1. No Revit ou no ArchiCAD, coloque a peça num projeto vazio.\n"
+    "As famílias do Revit (.rfa) são lidas pelo Revit 2026 ou mais novo, que precisa estar neste computador: o ArchBIM o abre, "
+    "converte e guarda as peças em «Famílias do Revit». Depois de convertidas, elas abrem também sem o Revit: "
+    "basta levar a pasta Documentos\\ArchBIM\\Biblioteca Revit para o outro computador.\n\n"
+    "As bibliotecas do ArchiCAD num arquivo só (.lcf) não abrem. Para usar uma peça delas, ou uma família sem ter o Revit 2026:\n"
+    "1. No ArchiCAD ou no Revit, coloque a peça num projeto vazio.\n"
     "2. Exporte em IFC.\n"
     "3. Salve o IFC numa pasta sua e adicione a pasta aqui, em «Adicionar pasta».")
 
@@ -51,6 +53,8 @@ def pastas_sketchup() -> list:
 def pastas() -> list:
     """[(título, pasta)] só das que existem."""
     saida = [(f"{p.parent.parent.name} - componentes", p) for p in pastas_sketchup()[:1]]
+    from . import revit
+    saida.append(("Famílias do Revit", revit.pasta_da_biblioteca()))
     saida += [(f"Minha pasta: {p.name or p}", p) for p in pastas_do_usuario()]
     try:
         from core import user_library

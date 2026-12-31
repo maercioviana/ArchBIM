@@ -104,14 +104,14 @@ ANGULOS_POLARES = (90, 45, 30, 22.5, 15, 5)
 
 #: Formatos fechados: nenhum leitor livre; a saída é exportar no programa de origem.
 FECHADOS = {
-    **dict.fromkeys((".rvt", ".rfa", ".rte", ".rft"), ("Autodesk Revit", "IFC (ou DWG)")),
+    **dict.fromkeys((".rvt", ".rte", ".rft"), ("Autodesk Revit", "IFC (ou DWG)")),
     **dict.fromkeys((".pln", ".pla", ".tpl", ".lcf", ".mod", ".bpn"), ("Graphisoft ArchiCAD", "IFC (ou DWG)")),
     **dict.fromkeys((".nwd", ".nwf", ".nwc"), ("Autodesk Navisworks", "IFC")),
     **dict.fromkeys((".fcstd",), ("FreeCAD", "IFC, DXF ou OBJ")),
     **dict.fromkeys((".blend",), ("Blender", "IFC, glTF ou OBJ")),
     **dict.fromkeys((".3ds", ".max", ".fbx"), ("3ds Max / FBX", "glTF, OBJ ou COLLADA")),
 }
-ABRIVEIS = (".igz", ".ifc", ".skp", ".dwg", ".dxf", ".dae", ".obj", ".stl", ".glb", ".gsm")
+ABRIVEIS = (".igz", ".ifc", ".skp", ".dwg", ".dxf", ".dae", ".obj", ".stl", ".glb", ".gsm", ".rfa")
 
 FOLHA = """
 QMainWindow, QToolBar, QDockWidget, QStatusBar { background: #d9dadc; color: #1f2327; }
@@ -1283,7 +1283,7 @@ class Casca:
 
     def _abridores(self):
         """Duplo clique, linha de comando e Abrir recentes também passam por aqui."""
-        for ext in (".ifc", *FECHADOS, ".obj", ".stl", ".glb", ".gsm"):
+        for ext in (".ifc", *FECHADOS, ".obj", ".stl", ".glb", ".gsm", ".rfa"):
             self.janela.file_openers[ext] = self.abrir_arquivo
 
     # ---- ferramentas e caixa de informações ------------------------------
@@ -2847,7 +2847,7 @@ class Casca:
             filtrar(self.biblioteca.topLevelItem(i), False)
 
     def adicionar_pasta(self):
-        pasta = QFileDialog.getExistingDirectory(self.janela, "Pasta com componentes (.skp, .gsm, .ifc, .igz…)")
+        pasta = QFileDialog.getExistingDirectory(self.janela, "Pasta com componentes (.skp, .gsm, .rfa, .ifc, .igz…)")
         if not pasta:
             return
         try:
@@ -2861,6 +2861,10 @@ class Casca:
 
     def inserir_arquivo(self, caminho: Path):
         """Lê um arquivo da biblioteca e o entrega à ferramenta de colocar da base."""
+        if caminho.suffix.lower() == ".rfa":                # o Revit lê; daqui em diante é a peça convertida
+            caminho = aba_integracao.peca_do_revit(self, caminho)
+            if caminho is None:
+                return None
         escala = 1.0
         if caminho.suffix.lower() in (".obj", ".stl"):
             escala = self.janela._obj_unit(caminho)
@@ -3308,7 +3312,7 @@ class Casca:
                 f"«{caminho.name}» é um formato fechado do {programa}; o ArchBIM não consegue lê-lo.\n\n"
                 f"No {programa}, exporte como {saida} e abra o arquivo exportado.")
             return False
-        if ext == ".gsm":
+        if ext in (".gsm", ".rfa"):
             return self.inserir_arquivo(caminho) is not None
         try:
             if ext == ".ifc":

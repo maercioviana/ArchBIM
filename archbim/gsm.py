@@ -235,13 +235,10 @@ def ler(caminho):
 def carregar(cena, caminho) -> list:
     """Põe o objeto em ``cena`` como um grupo e devolve os avisos."""
     from core.group import Group
-    from core.history import soften_by_angle
     from core.materials import Material, register
-    from core.mesh import Mesh
-    from formats.fuse import fuse_coplanar_loops
 
     corpos, cores, avisos = ler(caminho)
-    malha, nomes = Mesh(), {}
+    nomes = {}
 
     def atributos(mat):
         if mat not in nomes:
@@ -253,6 +250,19 @@ def carregar(cena, caminho) -> list:
             nomes[mat] = m.face_attrs()
         return nomes[mat]
 
+    malha = malha_de(corpos, atributos)
+    if malha.faces:
+        cena.groups.append(Group(malha, name=Path(caminho).stem))
+    return avisos
+
+
+def malha_de(corpos, atributos):
+    """Uma malha com as ``faces`` [(contornos, material)] de cada corpo; ``atributos(material)`` dá os da face."""
+    from core.history import soften_by_angle
+    from core.mesh import Mesh
+    from formats.fuse import fuse_coplanar_loops
+
+    malha = Mesh()
     for corpo in corpos:
         inteiras, soltas = [], []
         for loops, mat in corpo.faces:
@@ -279,5 +289,4 @@ def carregar(cena, caminho) -> list:
     if malha.faces:
         for e in soften_by_angle(malha.edges, 25.0)[0]:
             e.soft = True
-        cena.groups.append(Group(malha, name=Path(caminho).stem))
-    return avisos
+    return malha
