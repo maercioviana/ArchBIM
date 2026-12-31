@@ -178,6 +178,8 @@ def guardar(caminho, dados: dict):
             if cena is None:
                 avisos.append(f"o tipo «{tipo['nome']}» não tem geometria 3D" + (f" ({tipo['erro']})" if tipo.get("erro") else ""))
                 continue
+            if tipo.get("faltam"):
+                avisos.append(f"o tipo «{tipo['nome']}» entrou sem estas medidas do catálogo (.txt): " + ", ".join(tipo["faltam"]))
             if tipo.get("solta"):
                 avisos.append(f"o tipo «{tipo['nome']}» pode ter saído com as medidas de outro tipo; confira")
             base = nome = nome_de_arquivo(rotulo)[:100]

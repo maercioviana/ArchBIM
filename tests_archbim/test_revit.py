@@ -87,10 +87,10 @@ def test_familia_mudada_e_familias_de_mesmo_nome(falso):
 
 def test_peca_de_telhado_desce_para_o_piso_e_a_solta_avisa(falso):
     alta = [{**f, "v": [c + 2.5 * (i % 3 == 2) for i, c in enumerate(f["v"])]} for f in cubo("Vidro")]
-    claraboia = {**tipo("A", alta), "pousar": True, "solta": "sem apoio"}
+    claraboia = {**tipo("A", alta), "pousar": True, "faltam": ["Vão"], "solta": "sem apoio"}
     pecas, avisos = converter(falso["familia"]("Claraboia", {"total": 1, "tipos": [claraboia]}))
     alturas = [v.position.z() for v in bibliotecas.carregar(pecas[0]).groups[0].mesh.vertices]
-    assert min(alturas) == pytest.approx(0) and "medidas" in avisos[0]
+    assert min(alturas) == pytest.approx(0) and "Vão" in avisos[0] and "outro tipo" in avisos[1]
 
 
 def test_erros(falso, monkeypatch):
