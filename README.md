@@ -21,6 +21,7 @@ Versão atual: 0.45.0. O programa está em desenvolvimento; leia os [limites con
 - Cria estudos de massa, terreno com curvas de nível e platôs com volumes de corte e aterro.
 - Gera plantas, plantas de forro, elevações e cortes, com cotas automáticas. As pranchas saem em PDF, com carimbos em modelos ABNT de A0 a A4.
 - Calcula quantitativos e orçamento com BDI, usando a tabela de preços que você importar (SINAPI em .xlsx ou .csv). Nenhum preço vem de fábrica.
+- Ensina cada comando com um tutorial ilustrado, numa janela flutuante que acompanha o uso da ferramenta.
 - Faz o cronograma da obra em gráfico de Gantt e exporta para o MS Project, com cronograma físico-financeiro e curva S.
 
 | Estrutura do telhado | Cronograma em Gantt |
@@ -39,14 +40,14 @@ Versão atual: 0.45.0. O programa está em desenvolvimento; leia os [limites con
 
 | | Formatos |
 | --- | --- |
-| Abre | IGZ, SKP, IFC, DWG (até a versão 2018), DXF, DAE, OBJ, STL, GLB, GSM, RFA (com o Revit 2026) |
+| Abre | IGZ, SKP, IFC, DWG (até a versão 2018), DXF, DAE, OBJ, STL, GLB, GSM, LCF, 3DM, KMZ, RFA (com o Revit 2026) |
 | Exporta | IFC, DXF, DAE, OBJ, STL, glTF, USD, PDF |
 
 Os objetos do ArchiCAD (.gsm) entram como componente, com as medidas salvas no arquivo. Alguns dependem de macros da biblioteca do ArchiCAD: sem ela no computador, o programa avisa o que faltou.
 
 As famílias do Revit (.rfa) são lidas pelo Revit 2026 ou mais novo, que o ArchBIM abre e fecha sozinho. Cada tipo vira uma peça da biblioteca, com as medidas fixas, e daí em diante abre também sem o Revit.
 
-Arquivos .rvt, .pln e .lcf são fechados. Exporte em IFC no programa de origem.
+Arquivos .rvt e .pln são fechados. Exporte em IFC no programa de origem.
 
 ## Instalar
 
