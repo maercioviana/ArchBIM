@@ -62,7 +62,7 @@ from . import aba_telhados
 from . import aba_modelagem, aba_passeio
 from . import acabamentos as AC
 from . import anotacao as AN
-from . import reforma, soltar
+from . import reforma, soltar, tutorial
 from . import vista as VT
 from .ferramentas import FUROS, METODOS, MODOS, EscolherElemento, FerramentaBIM, LinhaAuxiliar, PuxarArchBIM, CentroDaMatriz
 from .faixa import Faixa
@@ -279,6 +279,7 @@ class Casca:
         self._opcoes_rapidas()
         self._barra_das_abas()
         self._auxilios()
+        self.tutoriais = tutorial.Tutoriais(self)
         self._menu_archbim()
         self._abridores()
         juntas.AO_ENCOSTAR = self._paredes_encostaram
@@ -298,6 +299,7 @@ class Casca:
         self.corte_aberto = None                         # uid do último corte aberto ou criado
         janela._tools["section"] = cortes.Corte(self)      # no lugar do Plano de Seção da base
         janela._tools["pushpull"] = PuxarArchBIM(self)       # puxar o topo de uma parede muda a altura dela
+        self.tutoriais.ligar()
         self._acoplaveis()
         self._layout_padrao = janela.saveState()           # o de fábrica, antes do que o usuário guardou
         self.restaurar_layout()
@@ -340,6 +342,8 @@ class Casca:
                 return None
             executar = original.trigger
         a = QAction(icone(nome_icone), rotulo, self.janela)
+        if isinstance(origem, str):
+            a.setProperty("origem", origem)
         if atalho:
             a.setShortcut(QKeySequence(atalho))
             self.janela.addAction(a)
@@ -932,7 +936,10 @@ class Casca:
                                    self.ambiente_de_trabalho),
                                   ("Adicionar pasta de biblioteca…", "Pasta de\nbiblioteca", "pasta", self.adicionar_pasta),
                                   ("Controle de tempo…", "Controle\nde tempo", "tempo", self.controle_de_tempo),
-                                  ("Sobre o ArchBIM", "Sobre", "sobre", self.sobre)])]),
+                                  ("Sobre o ArchBIM", "Sobre", "sobre", self.sobre)]),
+                ("Ajuda", [("Tutoriais dos comandos…", "Tutoriais", "tutorial", self.tutoriais.abrir_lista),
+                           ("Oferecer tutorial ao clicar", "Oferecer\ntutorial", "tutorial_oferecer",
+                            self.tutoriais.acao_oferecer)])]),
             ("Elementos", [
                 ("Parâmetros", [("Todos os parâmetros…", "Todos os\nparâmetros", "parametros", self.todos_parametros),
                                 ("Capturar parâmetros (Alt+clique)", "Capturar", "capturar", self.conta_gotas),
