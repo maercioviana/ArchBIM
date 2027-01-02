@@ -111,6 +111,46 @@ def test_convite_abre_o_tutorial_e_a_janela_segue_os_cliques(tela):
     assert not t.relogio.isActive()
 
 
+def test_convite_volta_a_cada_comando_seja_qual_for_a_escolha_no_anterior(tela):
+    """Fechado, aberto e fechado, ignorado ou logo em seguida: nada do que se fez em um comando vale para o outro."""
+    from PySide6.QtWidgets import QPushButton
+    _w, c = tela
+    t = c.tutoriais
+    c.botoes["parede"].trigger()
+    convite = t.convite
+    assert [b.text() for b in convite.findChildren(QPushButton)] == ["Ver tutorial: Parede"]      # nenhuma escolha vale para todos
+    convite.findChild(QToolButton).click()                          # fechou o convite
+    assert not convite.isVisible()
+    for chave, nome in (("laje", "Laje"), ("porta", "Porta"), ("linha", "Linha"), ("viga", "Viga")):        # sem esperar entre um e outro
+        c.botoes[chave].trigger()
+        QTest.qWait(20)
+        assert convite.isVisible() and convite.comando.nome == nome
+    convite.ver.click()
+    t.tela.close()                                                  # abriu e fechou o tutorial
+    c.botoes["pilar"].trigger()
+    assert convite.isVisible() and convite.comando.nome == "Pilar"
+    convite.hide()                                                  # o tempo do convite acabou
+    t._ultimo -= 5
+    c.botoes["pilar"].trigger()                                     # o mesmo comando de novo
+    assert convite.isVisible()
+
+
+def test_tutorial_fechado_durante_o_dialogo_nao_reaparece(tela):
+    w, c = tela
+    t = c.tutoriais
+    t.abrir(comando(c, "Preferências do projeto"))
+
+    def no_dialogo():
+        t._olhar()
+        t.tela.close()
+        QApplication.activeModalWidget().accept()
+    QTimer.singleShot(60, no_dialogo)
+    QDialog(w).exec()
+    assert not t.tela.isVisible()
+    t.abrir(comando(c, "Parede", "Ferramentas"))
+    assert t.tela.isVisible() and t.relogio.isActive()              # e o próximo volta a acompanhar o uso
+
+
 def test_opcao_desligada_e_comandos_simples_nao_oferecem(tela):
     _w, c = tela
     t = c.tutoriais

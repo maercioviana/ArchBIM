@@ -23,7 +23,8 @@ from . import tutoriais as T
 from .ferramentas import FUROS, METODOS, MODOS, FerramentaBIM
 from .icones import REALCE, TINTA, icone
 
-OFERECER, POSICAO = "archbim/tutorial_oferecer", "archbim/tutorial_posicao"
+# chave nova: o «0» da 0.45.0 vinha do «Não oferecer mais» do convite, que valia para todos os comandos
+OFERECER, POSICAO = "archbim/tutorial_ao_clicar", "archbim/tutorial_posicao"
 #: quanto o convite fica na tela; e o intervalo em que dois disparos são o mesmo clique (o botão da casca aciona o da base)
 ESPERA_CONVITE, MESMO_CLIQUE = 8000, 0.6
 CLARO, APAGADO, PAPEL = QColor("#dbe8f6"), QColor("#8d949b"), QColor("#ffffff")
@@ -31,7 +32,7 @@ CLARO, APAGADO, PAPEL = QColor("#dbe8f6"), QColor("#8d949b"), QColor("#ffffff")
 MENUS_CALADOS = ("câmera", "janela", "ajuda")
 CALADOS = {"seta", "selecionar", "seleção com laço", "desfazer", "refazer", "repetir último comando", "cortar", "copiar", "colar",
            "colar no mesmo lugar", "selecionar tudo", "inverter seleção", "selecionar nenhum", "novo", "nova janela", "abrir",
-           "salvar", "salvar como", "fechar projeto", "próximo projeto", "projeto anterior", "sair", "planta do pavimento", "vista 3d",
+           "salvar", "salvar como", "fechar projeto", "próximo projeto", "projeto anterior", "sair", "sair do passeio", "planta do pavimento", "vista 3d",
            "enquadrar tudo", "cancelar ferramenta atual", "vista anterior", "próxima vista", "tutoriais dos comandos",
            "oferecer tutorial ao clicar", "sobre o archbim", "abrir todas as peças", "fechar todas as peças"}
 #: comandos da base que agem sobre a seleção
@@ -53,8 +54,6 @@ QPushButton#principal { background: #2f6fb3; border-color: #2f6fb3; color: #ffff
 QPushButton#principal:hover { background: #255a92; }
 QPushButton#principal:disabled { background: #b9c6d3; border-color: #b9c6d3; }
 QToolButton#fechar { border: 0; background: transparent; padding: 2px 6px; font-size: 15px; }
-QPushButton#discreto { border: 0; background: transparent; color: #4d545b; }
-QPushButton#discreto:hover { color: #2f6fb3; }
 """
 
 
@@ -313,7 +312,7 @@ class Comando:
     @property
     def calado(self):
         nome = T.normalizar(self.nome)
-        return nome in CALADOS or T.normalizar(self.caminho[0]) in MENUS_CALADOS or \
+        return nome in CALADOS and not (nome == "cortar" and self.ferramenta) or T.normalizar(self.caminho[0]) in MENUS_CALADOS or \
             self.acao.isCheckable() and not self.ferramenta
 
 
@@ -382,7 +381,6 @@ class Convite(_Flutuante):
         h.setContentsMargins(8, 6, 4, 6)
         self.ver = self._botao("", self._ver, "principal")
         h.addWidget(self.ver)
-        h.addWidget(self._botao("Não oferecer mais", lambda: tutoriais.acao_oferecer.setChecked(False), "discreto"))
         h.addWidget(self._fechar(self.hide))
         self.relogio = QTimer(self, singleShot=True, interval=ESPERA_CONVITE)
         self.relogio.timeout.connect(self.hide)
@@ -554,7 +552,7 @@ class Tutoriais(QObject):
         self.comandos, self.convite, self.tela, self.lista = [], None, None, None
         self._antes = None                              # onde o tutorial estava antes de ir para o lado de um diálogo
         self.dialogo, self._metodo, self._pilha, self._tinha = None, None, [], False
-        self._pendente, self._ultimo = None, 0.0
+        self._pendente, self._ultimo, self._clicado = None, 0.0, ()
         a = self.acao_oferecer = QAction(icone("tutorial_oferecer"), "Oferecer tutorial ao clicar", self.janela, checkable=True)
         a.setChecked(str(QSettings().value(OFERECER, "1")) == "1")
         a.setToolTip("Mostra «Ver tutorial» por alguns segundos quando você usa um comando")
@@ -673,9 +671,10 @@ class Tutoriais(QObject):
             self._pendente = None
             return
         agora = time.monotonic()
-        if agora - self._ultimo < MESMO_CLIQUE:
+        if agora - self._ultimo < MESMO_CLIQUE and (c.acao in self._clicado or c.base in self._clicado):
             return
-        self._ultimo, self._pendente = agora, c.base
+        self._ultimo, self._clicado = agora, [a for a in (c.acao, c.base) if a is not None]
+        self._pendente = c.base if c.base is not None and c.base.isEnabled() else None     # desligado, ele não chega a disparar
         aberta = self.tela is not None and self.tela.isVisible()
         if aberta and self.tela.comando.acao is c.acao or aberta and c.base is not None and self.tela.comando.base is c.base:
             self._evento("comando")
@@ -771,9 +770,11 @@ class Tutoriais(QObject):
             return
         lugar = self.tela.pos() if dona is not self.janela or self._antes is None else self._antes
         self._antes = lugar if dona is not self.janela else None
+        aberta = self.tela.isVisible()                  # fechado durante o diálogo, continua fechado
         self.tela.hide()
         janela.setTransientParent(dona.windowHandle())
-        self.tela.show()
+        if aberta:
+            self.tela.show()
         self.tela.move(lugar)
         if dona is not self.janela and dona.frameGeometry().intersects(self.tela.frameGeometry()):
             self.tela.move(self._ao_lado(dona.frameGeometry()))
